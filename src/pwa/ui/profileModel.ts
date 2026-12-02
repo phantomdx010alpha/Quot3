@@ -12,7 +12,9 @@ import {
   SEAT_RIGHT_FLAGS, SEAT_RIGHT_LABELS, SEAT_RIGHTS_HONEST_LIMIT, SEAT_RIGHTS_SOURCE_WORDS, canDo, type SeatFlags, type SeatRightsSource
 } from '../../shared/seatRights'
 import { formatBytes, type StorageHealth } from '../platform/storage'
+import { APP_KEPT_LABEL, APP_KEPT_VALUE, APP_SIZE_LABEL } from '../platform/protectionState'
 import { selfCheckLine, type SelfCheckResult } from '../sync/selfCheck'
+import { updateKind, updateRows, type UpdateStatus } from '../platform/updateStatus'
 
 export const NOT_SET_UP = 'Not set up'
 export const NOT_SHOWN = 'Not shown'
@@ -26,6 +28,10 @@ export interface ProfileInput {
   priceFlags: Readonly<PermFlags> | null
   counts: { bills: number; customers: number; priceRows: number } | null
   storage: StorageHealth | null
+  /** Phase 307: true in the Android app (no browser quota, no "clean-up" protection). Absent = browser. */
+  native?: boolean
+  /** Phase 311: the app's update status (native only). Absent in a browser: the PWA shows no update rows. */
+  update?: UpdateStatus
   selfCheck: SelfCheckResult | null
   /** Null = no engine in this tab. */
   engine: { lastSuccessAt: string | null; pending: number; failed: number } | null
@@ -39,7 +45,7 @@ export interface ProfileRow { label: string; value: string }
 export type ProfileGroupId = 'who' | 'connection' | 'rights' | 'data' | 'company' | 'payments' | 'help'
 export interface ProfileLink { id: 'company' | 'payments'; label: string }
 export interface ProfileGroup { id: ProfileGroupId; title: string; rows: ProfileRow[]; note?: string; link?: ProfileLink }
-export interface ProfileView { groups: ProfileGroup[]; supportLine: string }
+export interface ProfileView { groups: ProfileGroup[]; supportLine: string; /** Phase 311: Android app or browser app (diagnostics only). */ kind: 'App' | 'PWA' }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -65,7 +71,9 @@ function whoGroup(i: ProfileInput): ProfileGroup {
       { label: 'Branch', value: i.meta.branchName && i.meta.branchName.trim() !== '' ? i.meta.branchName.trim() : NOT_SET_UP },
       { label: 'PO prefix', value: i.meta.poPrefix && i.meta.poPrefix.trim() !== '' ? i.meta.poPrefix.trim() : NOT_SET_UP },
       { label: 'Device', value: 'This phone' },
-      { label: 'App version', value: i.version }
+      { label: 'App version', value: i.version },
+      // Phase 311: only the Android app gets the update rows; the PWA's profile is unchanged.
+      ...(i.native && i.update ? updateRows(i.update, true) : [])
     ]
   }
 }
@@ -96,8 +104,13 @@ function dataGroup(i: ProfileInput): ProfileGroup {
   rows.push({ label: 'Customers', value: i.counts ? String(i.counts.customers) : NOT_SET_UP })
   rows.push({ label: 'Price List rows', value: !canDo(i.seat.flags, 'seePriceList') ? NOT_SHOWN : i.counts ? String(i.counts.priceRows) : NOT_SET_UP })
   const s = i.storage
-  rows.push({ label: 'Storage used', value: s && s.usageBytes !== null ? `${formatBytes(s.usageBytes)}${s.quotaBytes !== null ? ` of ${formatBytes(s.quotaBytes)}` : ''}` : 'Unknown' })
-  rows.push({ label: 'Protected from clean-up', value: s === null || s.persisted === null ? 'Unknown' : yes(s.persisted) })
+  if (i.native) {
+    rows.push({ label: APP_SIZE_LABEL, value: s && s.usageBytes !== null ? formatBytes(s.usageBytes) : 'Unknown' })
+    rows.push({ label: APP_KEPT_LABEL, value: APP_KEPT_VALUE })
+  } else {
+    rows.push({ label: 'Storage used', value: s && s.usageBytes !== null ? `${formatBytes(s.usageBytes)}${s.quotaBytes !== null ? ` of ${formatBytes(s.quotaBytes)}` : ''}` : 'Unknown' })
+    rows.push({ label: 'Protected from clean-up', value: s === null || s.persisted === null ? 'Unknown' : yes(s.persisted) })
+  }
   rows.push({ label: 'Last backup file saved', value: whenWords(i.meta.lastExportAt) })
   const line = selfCheckLine(i.selfCheck)
   rows.push({ label: 'Last self-check', value: line !== '' ? line : 'Never' })
@@ -142,12 +155,12 @@ export function buildProfile(i: ProfileInput): ProfileView {
   const groups: ProfileGroup[] = [whoGroup(i), connectionGroup(i), rightsGroup(i), dataGroup(i), companyGroup(i)]
   if (canDo(i.seat.flags, 'seePayments')) groups.push(paymentsGroup(i))
   groups.push(helpGroup())
-  return { groups, supportLine: supportLine() }
+  return { groups, supportLine: supportLine(), kind: updateKind(i.native === true) }
 }
 
 /** The text the \"Copy diagnostics\" button puts on the clipboard: every group except Help, then `redactText` over the whole thing. */
 export function diagnosticsText(view: ProfileView): string {
-  const lines: string[] = [`${APP_NAME} phone profile`]
+  const lines: string[] = [`${APP_NAME} phone profile`, `Kind: ${view.kind}`]
   for (const g of view.groups) {
     if (g.id === 'help') continue
     lines.push('', g.title)

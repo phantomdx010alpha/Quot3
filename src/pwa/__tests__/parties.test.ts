@@ -11,6 +11,7 @@ import { BillError, deleteBills, listBillHeads, restoreBills, saveBill, type Sav
 import {
   getParty, listCustomers, listPartyLites, listPartyRecords, newPartyIdFor, saveBillWithParty, type PartyChangeInfo, type PartyRecord
 } from '../data/partiesRepo'
+import type { StoreTx } from '../data/store'
 import { createPartyDirectory, loadPartyDirectory, refreshPartyInDirectory } from '../data/partySearch'
 
 ;(globalThis as { IDBKeyRange?: unknown }).IDBKeyRange = IDBKeyRange
@@ -160,7 +161,7 @@ describe('Phase 177: auto-create on save', () => {
   it('tells the change hook what happened, inside the transaction (create / update / nothing)', async () => {
     const db = await freshDb()
     const seen: PartyChangeInfo[] = []
-    const parties = { inTx: (_tx: IDBTransaction, info: PartyChangeInfo) => { seen.push(info) } }
+    const parties = { inTx: (_tx: StoreTx, info: PartyChangeInfo) => { seen.push(info) } }
     const r = await save(db, input({ name: 'Hook Co', phone: '1' }), { parties })
     await save(db, input({ name: 'Hook Co', phone: '1' }), { parties }) // same values: no change
     await save(db, input({ name: 'Hook Co', phone: '2' }), { parties })

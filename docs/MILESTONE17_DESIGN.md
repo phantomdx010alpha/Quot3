@@ -11,8 +11,8 @@ Planned 2026-10-21 from the owner's request, after release 0.1.14. **Docs only: 
 ## 1. What the owner wants (firm decisions)
 
 1. Same repo, same folder. No new project, no fork, no new workflow. Upgrade the current directory and change the version.
-2. Android through a **PWA only**, hosted on **Vercel**. No TWA, Capacitor, Play Store or native wrapper.
-3. The phone keeps its data in **IndexedDB with persistent storage**. (No SQLite-wasm, no OPFS.)
+2. Android through a **PWA only**, hosted on **Vercel**. No TWA, Capacitor, Play Store or native wrapper. **[SUPERSEDED 2026-12-02 by Milestone 26 for an extra Android APP only: Capacitor IS allowed there, the APK is bundled in the GitHub release; the PWA on Vercel stays as described here; still no TWA, no Play Store. See `docs/MILESTONE26_DESIGN.md` section 2.]**
+3. The phone keeps its data in **IndexedDB with persistent storage**. (No SQLite-wasm, no OPFS.) **[SUPERSEDED 2026-12-02 by Milestone 26 for the Capacitor APP only: the app uses native SQLite; the PWA keeps IndexedDB; still no SQLite-wasm, no OPFS.]**
 4. The phone screen is **super compact and simple**. No AI features anywhere.
 5. The phone can **create, edit and view bills**.
 6. Output on the phone is **share image or share PDF only**. No print. Everything that only makes sense on a PC is dropped.

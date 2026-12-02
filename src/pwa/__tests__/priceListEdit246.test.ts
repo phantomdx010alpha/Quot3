@@ -48,8 +48,7 @@ async function seededDb(opts: { branch?: string | null; writer?: boolean; factor
 const ctx = (db: PhoneDb, flags: PermFlags): EditCtx => ({ db, flags, now: () => new Date(T0), newId: uuid })
 const pendingOf = async (db: PhoneDb) => (await listPending(db)).filter((p) => p.kind.startsWith('price_'))
 async function clearOutbox(db: PhoneDb): Promise<void> {
-  const tx = db.idb.transaction('sync_outbox', 'readwrite'); tx.objectStore('sync_outbox').clear()
-  await new Promise<void>((res) => { tx.oncomplete = () => res() })
+  await db.store.clear('sync_outbox')
 }
 
 describe('rights: every control against every flag', () => {
@@ -149,7 +148,7 @@ describe('queueing, writer tab, branch, drafts', () => {
     const factory = new IDBFactory()
     const a = await seededDb({ factory })
     await saveDraft(a, { rowId: 'r1', name: 'half typed', cells: { c1: '1' }, at: '2026-11-13T10:00:00.000Z' })
-    a.idb.close()
+    a.close()
     const b = await openPhoneDb({ factory, writer: { held: true } })
     expect(await readDraft(b)).toMatchObject({ rowId: 'r1', name: 'half typed', cells: { c1: '1' } })
     await clearDraft(b)

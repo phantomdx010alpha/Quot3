@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { activeTab, canGoBack, createRouter, currentRoute, goBack, navigate, navigateTab, type RouteName, type RouterState, type TabRoute } from './router'
 import { detectCapabilities, readBrowserEnv, type Capabilities } from './platform/flags'
 import { browserBackEnv, installBackGuard, type BackEnv } from './platform/backButton'
+import { isNativeApp } from './native/platform'
 import { registerServiceWorker, shouldCheckForUpdate, updateBannerModel, type UpdateHandle } from './platform/swUpdate'
 import { isOnline, OFFLINE_NOTE, watchOnline } from './platform/online'
 import { browserInstallEnv, createInstallController, type InstallController } from './platform/installPrompt'
@@ -119,6 +120,8 @@ export function App(props: AppProps = {}): ReactElement {
 
   const routerRef = useRef(router)
   routerRef.current = router
+  const dbRef = useRef(services?.db)
+  dbRef.current = services?.db
   const unsavedRef = useRef(hasUnsavedWork)
   unsavedRef.current = hasUnsavedWork
   // Phase 193: the guided layout steps back inside its editor before the unsaved guard runs (`interceptBack`).
@@ -128,6 +131,12 @@ export function App(props: AppProps = {}): ReactElement {
     const def = LAYOUTS[layoutRef.current]
     return currentRoute(routerRef.current).name === 'create' && def !== undefined && def.id !== 'classic' && def.interceptBack?.() === true
   }
+
+  // Phase 310: the new web bundle tells the plugin it started ONLY after the database is open and the first screen has rendered; otherwise the plugin restores the previous bundle.
+  useEffect(() => {
+    if (!isNativeApp() || !services?.db || loadError) return
+    void import('./native/webUpdate').then((m) => m.markAppReadyReal()).catch(() => { /* not in the app */ })
+  }, [services?.db, loadError])
 
   useEffect(() => {
     const instEnv = browserInstallEnv()
@@ -151,11 +160,22 @@ export function App(props: AppProps = {}): ReactElement {
     const onVisible = (): void => { if (document.visibilityState === 'visible') maybeCheck() }
     document.addEventListener('visibilitychange', onVisible)
     void registerServiceWorker(setUpdate).then((fn) => { checkNow = fn; maybeCheck() })
+    // Phase 310 (M26): in the Android app the files are bundled, so the update comes from the GitHub release (45 s after start, every 6 h) and uses the SAME banner.
+    let stopAppUpdater: (() => void) | null = null
+    let unmounted = false
+    if (isNativeApp()) {
+      void import('./native/webUpdate').then((m) => m.startAppUpdater({
+        onReady: (h) => setUpdate(h),
+        onRollback: (note) => setClearedNote(note),
+        schemaVersion: async () => (await dbRef.current?.schemaVersion?.()) ?? null
+      })).then((u) => { if (unmounted) u.stop(); else stopAppUpdater = () => u.stop() }).catch(() => { /* no updater: the app keeps working */ })
+    }
     const timer = window.setInterval(maybeCheck, 10 * 60 * 1000)
     return () => {
       offInst?.(); inst?.stop(); offOnline()
       document.removeEventListener('visibilitychange', onVisible)
       window.clearInterval(timer)
+      unmounted = true; stopAppUpdater?.()
     }
   }, [])
 

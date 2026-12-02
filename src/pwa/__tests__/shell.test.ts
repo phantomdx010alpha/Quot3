@@ -45,6 +45,8 @@ describe('desktop build is untouched by the phone', () => {
 describe('phone code stays phone-safe', () => {
   it('imports no electron, node:*, sqlite, src/main or renderer code', () => {
     for (const f of walk(join(root, 'src/pwa'))) {
+      // Phase 312: the Node test driver is the one named exception (M26-10 rule 1; importBoundaries.test.ts pins it).
+      if (f.replace(/\\/g, '/').endsWith('src/pwa/data/sqlite/nodeExec.ts')) continue
       const src = readFileSync(f, 'utf8')
       expect(src, f).not.toMatch(/from\s+['"](electron|better-sqlite3|node:[^'"]*|fs|path)['"]/)
       expect(src, f).not.toMatch(/from\s+['"][^'"]*\/(main|renderer|preload)\//)

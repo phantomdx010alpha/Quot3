@@ -1,6 +1,10 @@
 /** Phone database (Phase 175). One IndexedDB database, `quot3-phone`, versioned by IndexedDB's own upgrade step.
  *  Not counted in the desktop `schema: N` line. Store list: docs/DATA_MODEL.md (Milestone 17 phone store).
  *  No helper library: this file is the whole promise wrapper. Pure browser APIs only (no Node, no Electron). */
+import type { PhoneStore, Key } from './store'
+import { createIdbStore } from './idbStore'
+import { isNativeApp } from '../native/platform'
+
 export const DB_NAME = 'quot3-phone'
 /** Bump only by adding a new upgrade step in `UPGRADES`; never edit a step that has shipped. */
 export const DB_VERSION = 2
@@ -16,7 +20,7 @@ export interface StoreDef {
 }
 
 /** Stores created by upgrade step 1. FROZEN: step 1 has shipped, never add or change an entry here (new stores go in a new step, see `STORE_DEFS_V2`). */
-const STORE_DEFS_V1 = {
+export const STORE_DEFS_V1 = {
   meta: { keyPath: 'key', indexes: [] },
   settings: { keyPath: 'key', indexes: [] },
   bills: {
@@ -82,12 +86,17 @@ export interface WriterState {
 }
 
 export interface PhoneDb {
-  readonly idb: IDBDatabase
+  /** The store interface every repo uses (Phase 300; `idb` was removed from this type in Phase 304: IndexedDB stays inside this file and `idbStore.ts`). */
+  readonly store: PhoneStore
   /** False when another tab holds the writer lock. Reads always work. */
   canWrite(): boolean
   /** Throws `PhoneDbError('read-only')` when this tab may not write. Every repo write calls it first. */
   assertWritable(): void
   close(): void
+  /** Phase 307: size of the database file in bytes (SQLite: page count x page size). Absent on IndexedDB, where the browser reports usage. Null = could not be read. */
+  sizeBytes?(): Promise<number | null>
+  /** Phase 310: the database's schema version (`PRAGMA user_version`). Absent on IndexedDB. Null = could not be read. The web updater refuses a bundle whose `schemaMax` is lower. */
+  schemaVersion?(): Promise<number | null>
 }
 
 /** Upgrade steps by target version. A step may only ADD stores / indexes; data steps run inside the upgrade transaction. */
@@ -115,9 +124,20 @@ export interface OpenOptions {
   readonly name?: string
   /** Defaults to "always writable". The app passes the writer lock state. */
   readonly writer?: WriterState
+  /** Phase 300: reject values that are not JSON-safe in `db.store` writes (tests; off by default so nothing in production changes). */
+  readonly jsonSafe?: boolean
+  /** Phase 306: which driver. Default: SQLite in the Android app (`isNativeApp()`), IndexedDB everywhere else. An explicit `factory` always means IndexedDB. */
+  readonly driver?: 'indexeddb' | 'sqlite'
+  /** Phase 306, tests: a ready SQL connection for the SQLite driver (`SqlExec`; see `sqlite/sqlStore.ts`). Implies `driver: 'sqlite'`. */
+  readonly exec?: import('./sqlite/sqlStore').SqlExec
+  /** Phase 306, tests: a fake plugin connection manager for the app path (the app leaves it out and the real plugin is loaded). */
+  readonly manager?: import('./sqlite/capacitorExec').PluginConnectionManager
 }
 
 export function openPhoneDb(opts: OpenOptions = {}): Promise<PhoneDb> {
+  const driver = opts.driver ?? (opts.exec ? 'sqlite' : opts.factory ? 'indexeddb' : isNativeApp() ? 'sqlite' : 'indexeddb')
+  // The SQL side is a separate lazy chunk: the browser path below is untouched and never loads it.
+  if (driver === 'sqlite') return import('./sqlite/openSqlDb').then((m) => m.openSqlPhoneDb(opts))
   const factory = opts.factory ?? (typeof indexedDB === 'undefined' ? undefined : indexedDB)
   if (!factory) return Promise.reject(new PhoneDbError('unavailable', 'This browser has no IndexedDB.'))
   return new Promise<PhoneDb>((resolve, reject) => {
@@ -144,7 +164,7 @@ export function openPhoneDb(opts: OpenOptions = {}): Promise<PhoneDb> {
       idb.onversionchange = () => idb.close()
       const writer = opts.writer
       const db: PhoneDb = {
-        idb,
+        store: createIdbStore(idb, { assertWritable: () => db.assertWritable() }, { jsonSafe: opts.jsonSafe ?? false }),
         canWrite: () => writer?.held ?? true,
         assertWritable: () => {
           if (!db.canWrite()) throw new PhoneDbError('read-only', 'Quot3 is open in another tab. Close it to make changes here.')
@@ -156,48 +176,24 @@ export function openPhoneDb(opts: OpenOptions = {}): Promise<PhoneDb> {
   })
 }
 
-// ---- tiny promise helpers shared by the repos ----
-
-export function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'))
-  })
-}
-
-export function txDone(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'))
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
-  })
-}
+// ---- small helpers over the store, shared by the repos ----
 
 export async function getRecord<T>(db: PhoneDb, store: StoreName, key: IDBValidKey): Promise<T | undefined> {
-  const tx = db.idb.transaction(store, 'readonly')
-  return (await reqToPromise(tx.objectStore(store).get(key))) as T | undefined
+  return db.store.get<T>(store, key as Key)
 }
 
 export async function getAllRecords<T>(db: PhoneDb, store: StoreName): Promise<T[]> {
-  const tx = db.idb.transaction(store, 'readonly')
-  return (await reqToPromise(tx.objectStore(store).getAll())) as T[]
+  return db.store.getAll<T>(store)
 }
 
 export async function putRecord(db: PhoneDb, store: StoreName, value: unknown): Promise<void> {
-  db.assertWritable()
-  const tx = db.idb.transaction(store, 'readwrite')
-  tx.objectStore(store).put(value)
-  await txDone(tx)
+  await db.store.put(store, value) // the store asserts writability
 }
 
 export async function deleteRecord(db: PhoneDb, store: StoreName, key: IDBValidKey): Promise<void> {
-  db.assertWritable()
-  const tx = db.idb.transaction(store, 'readwrite')
-  tx.objectStore(store).delete(key)
-  await txDone(tx)
+  await db.store.delete(store, key as Key)
 }
 
 export async function countRecords(db: PhoneDb, store: StoreName): Promise<number> {
-  const tx = db.idb.transaction(store, 'readonly')
-  return reqToPromise(tx.objectStore(store).count())
+  return db.store.count(store)
 }

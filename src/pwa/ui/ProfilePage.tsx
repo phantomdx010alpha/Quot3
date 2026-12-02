@@ -5,6 +5,7 @@ import type { StorageEnv } from '../platform/storage'
 import { loadProfileInput, type ProfileEngine } from './loadProfile'
 import { buildProfile, diagnosticsText, type ProfileInput } from './profileModel'
 import { useSeatRights } from './useSeatRights'
+import { copyText } from '../platform/copyText'
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -37,7 +38,7 @@ export function ProfilePage(props: {
   if (!view) return <p className="q3-muted" role="status">Loading</p>
 
   const copy = async (): Promise<void> => {
-    try { await navigator.clipboard.writeText(diagnosticsText(view)); setNote('Copied. No codes, passwords or bank details are included.') } catch { setNote('Could not copy on this phone.') }
+    try { await copyText(diagnosticsText(view)); setNote('Copied. No codes, passwords or bank details are included.') } catch { setNote('Could not copy on this phone.') }
   }
   const open = (id: 'company' | 'payments'): void => { if (id === 'company') props.onOpenCompany?.(); else props.onOpenPayments?.() }
 

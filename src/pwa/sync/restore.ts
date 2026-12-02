@@ -8,7 +8,7 @@
  * Nothing here uploads anything the phone did not already queue; the normal base_version / aside rules apply to every downloaded record.
  * Honest limit (words below): what only lived on the old phone and never synced cannot come back.
  */
-import { countRecords, reqToPromise, txDone, type PhoneDb } from '../data/db'
+import { countRecords, type PhoneDb } from '../data/db'
 import type { FirstSyncPreview, FirstSyncResult } from './firstSync'
 import { PhoneSyncError, toSyncFailure } from './errors'
 import { listStates } from './recordState'
@@ -83,13 +83,10 @@ export async function dropOrphanStates(db: PhoneDb): Promise<number> {
   for (const [kind, store] of Object.entries(KIND_STORE)) {
     const states = await listStates(db, kind)
     if (states.length === 0) continue
-    const have = new Set((await reqToPromise(db.idb.transaction(store, 'readonly').objectStore(store).getAllKeys())) as string[])
+    const have = new Set((await db.store.getAllKeys(store)) as string[])
     const orphans = states.filter((s) => !have.has(s.recId))
     if (orphans.length === 0) continue
-    const tx = db.idb.transaction('sync_record_state', 'readwrite')
-    const done = txDone(tx)
-    for (const o of orphans) tx.objectStore('sync_record_state').delete([kind, o.recId])
-    await done
+    await db.store.transaction(['sync_record_state'], 'readwrite', async (tx) => { for (const o of orphans) await tx.delete('sync_record_state', [kind, o.recId]) })
     dropped += orphans.length
   }
   return dropped

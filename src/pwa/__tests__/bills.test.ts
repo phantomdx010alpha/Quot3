@@ -7,7 +7,7 @@ import { resolveFormat } from '../../shared/format/registry'
 import { createEmptyBill } from '../../shared/billModel'
 import { LEGACY_ITEMS_TOTAL, legacyBill, row } from '../../shared/__fixtures__/bills'
 import type { Bill } from '../../shared/types'
-import { openPhoneDb, putRecord, countRecords, reqToPromise, type PhoneDb } from '../data/db'
+import { openPhoneDb, putRecord, countRecords, type PhoneDb } from '../data/db'
 import { setMetaValue, getMetaValue } from '../data/metaRepo'
 import { setSetting } from '../data/settingsRepo'
 import { exportBackup, importBackup } from '../data/backup'
@@ -127,8 +127,7 @@ describe('saveBill: edit rules', () => {
     expect(bill.extraCols).toEqual([{ key: 'c1', header: 'Pcs', kind: 'units' }])
     expect(bill.rows[0]?.nameRuns).toEqual([{ t: 'bold ', b: 1 }, { t: 'red', b: 1, r: 1 }])
     expect(bill.rows[0]?.extras).toEqual({ c1: { text: '5 pcs', marked: true } })
-    const tx = db.idb.transaction('bills')
-    const found = (await reqToPromise(tx.objectStore('bills').index('po_number').getAll('PH-0001'))) as Array<{ id: string; bill_date: string }>
+    const found = await db.store.query<{ id: string; bill_date: string }>('bills', 'po_number', 'PH-0001')
     expect(found.map((f) => [f.id, f.bill_date])).toEqual([['b1', '2026-10-21']])
   })
   it('a read-only tab cannot save', async () => {
@@ -195,7 +194,7 @@ describe('soft delete and restore', () => {
     const db = await freshDb()
     await saveBill(db, input({ id: 'b1' }), { now: clock })
     const seen: string[] = []
-    await deleteBills(db, ['b1'], { now: clock, inTx: (tx, i) => { seen.push(`${i.op}:${i.billId}:${i.revision}`); tx.objectStore('sync_outbox').put({ id: 'o1', kind: 'bill', rec_id: i.billId, op: i.op }) } })
+    await deleteBills(db, ['b1'], { now: clock, inTx: async (tx, i) => { seen.push(`${i.op}:${i.billId}:${i.revision}`); await tx.put('sync_outbox', { id: 'o1', kind: 'bill', rec_id: i.billId, op: i.op }) } })
     expect(seen).toEqual(['delete:b1:2'])
     expect(await countRecords(db, 'sync_outbox')).toBe(1)
     await expect(restoreBills(db, ['b1'], { now: clock, inTx: () => { throw new Error('no') } })).rejects.toThrow('no')
@@ -206,7 +205,7 @@ describe('soft delete and restore', () => {
 describe('totals cache equals the shared calc', () => {
   const headOf = async (db: PhoneDb, id: string) => (await listBillHeads(db)).find((h) => h.id === id)!
   const cacheOf = async (db: PhoneDb, id: string) => {
-    const rec = (await reqToPromise(db.idb.transaction('bills').objectStore('bills').get(id))) as { totalsJson: string; itemRowCount: number }
+    const rec = (await db.store.get<{ totalsJson: string; itemRowCount: number }>('bills', id))!
     return { totals: JSON.parse(rec.totalsJson) as Record<string, string>, itemRowCount: rec.itemRowCount }
   }
   it('non-GST legacy fixture: cache, row count and list total match computeBill', async () => {

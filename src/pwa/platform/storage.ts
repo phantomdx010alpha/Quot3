@@ -45,6 +45,13 @@ export async function readStorageHealth(env: StorageEnv): Promise<StorageHealth>
   }
 }
 
+/** Phase 307 (M26): in the Android app there is no browser quota. The "used" figure is the database file; the browser-only answers stay null. */
+export async function readStorageHealthFor(env: StorageEnv, db: { sizeBytes?: () => Promise<number | null> } | null, native: boolean): Promise<StorageHealth> {
+  if (!native) return readStorageHealth(env)
+  const size = await safe(db?.sizeBytes?.bind(db))
+  return { persistApiAvailable: false, persisted: null, usageBytes: size, quotaBytes: null }
+}
+
 /** "12.3 MB" style text for Settings. */
 export function formatBytes(n: number | null): string {
   if (n === null || !Number.isFinite(n) || n < 0) return 'unknown'

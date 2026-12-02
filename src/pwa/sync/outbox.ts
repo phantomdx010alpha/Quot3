@@ -1,9 +1,10 @@
-import { reqToPromise, txDone, type PhoneDb } from '../data/db'
+import type { PhoneDb } from '../data/db'
 import type { BillChangeInfo, BillsOptions } from '../data/billsRepo'
 import type { PartiesOptions, PartyChangeInfo } from '../data/partiesRepo'
 import { OUTBOX_MAX_ATTEMPTS } from '../../shared/sync/outbox'
 import { PRICE_REVISION, type PriceKind } from '../../shared/sync/priceListRecords'
 import type { PriceChangeInfo, PriceListOptions } from '../data/priceListRepo'
+import type { StoreTx } from '../data/store'
 
 /**
  * Phase 179 - `sync_outbox` on IndexedDB (port of the desktop outbox rules).
@@ -47,15 +48,10 @@ export interface CaptureInput { kind: OutboxKind; recId: string; op: OutboxOp; r
  * Queues (or replaces) the unsent change of a record, inside `tx` (the transaction must include `sync_outbox`). Synchronous from the
  * caller's side: the read-modify-write finishes inside the same transaction. A failure aborts the transaction, i.e. the whole save.
  */
-export function captureInTx(tx: IDBTransaction, c: CaptureInput, at: string): void {
-  const store = tx.objectStore('sync_outbox')
+export async function captureInTx(tx: StoreTx, c: CaptureInput, at: string): Promise<void> {
   const id = outboxKey(c.kind, c.recId)
-  const req = store.get(id)
-  req.onsuccess = () => {
-    const old = req.result as StoredOutbox | undefined
-    store.put({ id, kind: c.kind, rec_id: c.recId, op: c.op, revision: c.revision, n: (old?.n ?? 0) + 1, created_at: at, attempts: 0, last_error: null, state: 'pending' } satisfies StoredOutbox)
-  }
-  req.onerror = () => { try { tx.abort() } catch { /* already finished */ } }
+  const old = await tx.get<StoredOutbox>('sync_outbox', id)
+  await tx.put('sync_outbox', { id, kind: c.kind, rec_id: c.recId, op: c.op, revision: c.revision, n: (old?.n ?? 0) + 1, created_at: at, attempts: 0, last_error: null, state: 'pending' } satisfies StoredOutbox)
 }
 
 export interface OutboxCaptureOptions { now?: () => Date }
@@ -67,83 +63,88 @@ export interface OutboxCaptureOptions { now?: () => Date }
 export function withOutbox(o: OutboxCaptureOptions = {}): Pick<BillsOptions, 'inTx'> & { parties: Pick<PartiesOptions, 'inTx'> } {
   const now = o.now ?? (() => new Date())
   return {
-    inTx: (tx: IDBTransaction, info: BillChangeInfo) =>
+    inTx: (tx: StoreTx, info: BillChangeInfo) =>
       captureInTx(tx, { kind: 'bill', recId: info.billId, op: info.op === 'delete' ? 'delete' : 'upsert', revision: info.revision }, now().toISOString()),
-    parties: { inTx: (tx: IDBTransaction, info: PartyChangeInfo) => captureInTx(tx, { kind: 'party', recId: info.partyId, op: 'upsert', revision: 0 }, now().toISOString()) }
+    parties: { inTx: (tx: StoreTx, info: PartyChangeInfo) => captureInTx(tx, { kind: 'party', recId: info.partyId, op: 'upsert', revision: 0 }, now().toISOString()) }
   }
 }
 
 /** Phase 244: the option for `savePriceRecord` / `softDeletePrice`: every local Price List change queues its record (a delete is queued as a tombstone upsert; the server sees `deleted`). */
 export function withPriceOutbox(o: OutboxCaptureOptions = {}): Pick<PriceListOptions, 'inTx'> {
   const now = o.now ?? (() => new Date())
-  return { inTx: (tx: IDBTransaction, c: PriceChangeInfo) => captureInTx(tx, { kind: c.kind, recId: c.id, op: c.deleted ? 'delete' : 'upsert', revision: PRICE_REVISION }, now().toISOString()) }
+  return { inTx: (tx: StoreTx, c: PriceChangeInfo) => captureInTx(tx, { kind: c.kind, recId: c.id, op: c.deleted ? 'delete' : 'upsert', revision: PRICE_REVISION }, now().toISOString()) }
 }
 
 /** Unsent rows (state `pending`), oldest first. */
 export async function listPending(db: PhoneDb, limit = Number.MAX_SAFE_INTEGER): Promise<OutboxRow[]> {
-  const all = (await reqToPromise(db.idb.transaction('sync_outbox', 'readonly').objectStore('sync_outbox').getAll())) as StoredOutbox[]
+  const all = await db.store.getAll<StoredOutbox>('sync_outbox')
   return all.map(toRow).filter((r) => r.state === 'pending').sort(byOrder).slice(0, limit)
 }
 
 export async function listFailed(db: PhoneDb): Promise<OutboxRow[]> {
-  const all = (await reqToPromise(db.idb.transaction('sync_outbox', 'readonly').objectStore('sync_outbox').getAll())) as StoredOutbox[]
+  const all = await db.store.getAll<StoredOutbox>('sync_outbox')
   return all.map(toRow).filter((r) => r.state === 'failed').sort(byOrder)
 }
 
 export interface OutboxCounts { pending: number; failed: number }
 export async function outboxCounts(db: PhoneDb): Promise<OutboxCounts> {
-  const all = (await reqToPromise(db.idb.transaction('sync_outbox', 'readonly').objectStore('sync_outbox').getAll())) as StoredOutbox[]
+  const all = await db.store.getAll<StoredOutbox>('sync_outbox')
   let pending = 0, failed = 0
   for (const s of all) if (s.state === 'failed') failed++; else pending++
   return { pending, failed }
 }
 
-export async function hasUnsentTx(tx: IDBTransaction, kind: string, recId: string): Promise<boolean> {
-  return (await reqToPromise(tx.objectStore('sync_outbox').get(outboxKey(kind, recId)))) !== undefined
+/** Phase 303: the `*Tx` helpers take a `StoreTx`; a raw `IDBTransaction` is still accepted (applier / firstSync until Phase 304). */
+
+export async function hasUnsentTx(tx: StoreTx, kind: string, recId: string): Promise<boolean> {
+  return (await tx.get('sync_outbox', outboxKey(kind, recId))) !== undefined
 }
 
 /** Removes the unsent change of a record (its local edit lost to a later remote version; the local version stays in the revision list). */
-export function dropUnsentTx(tx: IDBTransaction, kind: string, recId: string): void {
-  tx.objectStore('sync_outbox').delete(outboxKey(kind, recId))
+export function dropUnsentTx(tx: StoreTx, kind: string, recId: string): Promise<void> {
+  return tx.delete('sync_outbox', outboxKey(kind, recId))
 }
 
 /** Settles a row that was sent: removed only when it was not replaced by a newer change meanwhile (`n` unchanged). */
-export async function settleTx(tx: IDBTransaction, row: Pick<OutboxRow, 'id' | 'n'>): Promise<void> {
-  const store = tx.objectStore('sync_outbox')
-  const cur = (await reqToPromise(store.get(row.id))) as StoredOutbox | undefined
-  if (cur && cur.n === row.n) store.delete(row.id)
+export async function settleTx(tx: StoreTx, row: Pick<OutboxRow, 'id' | 'n'>): Promise<void> {
+  const t = tx
+  const cur = await t.get<StoredOutbox>('sync_outbox', row.id)
+  if (cur && cur.n === row.n) await t.delete('sync_outbox', row.id)
 }
 
 /** Counts a failed attempt for one row (never for connection trouble). Returns the new state; `failed` after `OUTBOX_MAX_ATTEMPTS`. */
 export async function markAttempt(db: PhoneDb, row: Pick<OutboxRow, 'id' | 'n'>, error: string): Promise<OutboxState | null> {
-  db.assertWritable()
-  const tx = db.idb.transaction('sync_outbox', 'readwrite')
-  const store = tx.objectStore('sync_outbox')
-  const cur = (await reqToPromise(store.get(row.id))) as StoredOutbox | undefined
-  let state: OutboxState | null = null
-  if (cur && cur.n === row.n) {
+  return db.store.transaction(['sync_outbox'], 'readwrite', async (tx) => {
+    const cur = await tx.get<StoredOutbox>('sync_outbox', row.id)
+    if (!cur || cur.n !== row.n) return null
     const attempts = cur.attempts + 1
-    state = attempts >= OUTBOX_MAX_ATTEMPTS ? 'failed' : 'pending'
-    store.put({ ...cur, attempts, last_error: error.slice(0, 300), state })
-  }
-  await txDone(tx)
-  return state
+    const state: OutboxState = attempts >= OUTBOX_MAX_ATTEMPTS ? 'failed' : 'pending'
+    await tx.put('sync_outbox', { ...cur, attempts, last_error: error.slice(0, 300), state })
+    return state
+  })
 }
 
 /** "Try again": failed rows go back to pending with a fresh attempt count. */
 export async function retryFailed(db: PhoneDb): Promise<number> {
-  db.assertWritable()
-  const tx = db.idb.transaction('sync_outbox', 'readwrite')
-  const store = tx.objectStore('sync_outbox')
-  const all = (await reqToPromise(store.getAll())) as StoredOutbox[]
-  let n = 0
-  for (const s of all) if (s.state === 'failed') { store.put({ ...s, state: 'pending', attempts: 0, last_error: null }); n++ }
-  await txDone(tx)
-  return n
+  return db.store.transaction(['sync_outbox'], 'readwrite', async (tx) => {
+    const failed = (await tx.getAll<StoredOutbox>('sync_outbox')).filter((s) => s.state === 'failed')
+    if (failed.length > 0) await tx.putMany('sync_outbox', failed.map((s) => ({ ...s, state: 'pending', attempts: 0, last_error: null })))
+    return failed.length
+  })
 }
 
 export interface EnqueueItem { kind: OutboxKind; recId: string; op: OutboxOp; revision: number }
-/** Bulk queue for the first-sync compare ("upload" records). Idempotent: an already queued record is replaced. */
-export function enqueueManyTx(tx: IDBTransaction, items: readonly EnqueueItem[], at: string): void {
-  for (const i of items) captureInTx(tx, i, at)
+
+/** Bulk queue for the first-sync compare ("upload" records). Idempotent: an already queued record is replaced (`n` counts replacements). One `getAll`, then ONE `putMany`. */
+export async function enqueueManyTx(tx: StoreTx, items: readonly EnqueueItem[], at: string): Promise<void> {
+  if (items.length === 0) return
+  const have = new Map((await tx.getAll<StoredOutbox>('sync_outbox')).map((o) => [o.id, o.n])) // ONE bulk read, however many items
+  const rows: StoredOutbox[] = []
+  for (const c of items) {
+    const id = outboxKey(c.kind, c.recId)
+    const n = (have.get(id) ?? 0) + 1
+    have.set(id, n)
+    rows.push({ id, kind: c.kind, rec_id: c.recId, op: c.op, revision: c.revision, n, created_at: at, attempts: 0, last_error: null, state: 'pending' })
+  }
+  await tx.putMany('sync_outbox', rows)
 }

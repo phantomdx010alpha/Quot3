@@ -1,4 +1,5 @@
-import { deleteRecord, getAllRecords, getRecord, putRecord, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
+import { assertJsonSafe } from './idbStore'
 
 /** Phone `settings` store: `{ key, value }`, value is any structured-cloneable JSON-like data.
  *  Keys starting with `secret.` hold session material (Phase 178) and are NEVER written into a backup file. */
@@ -63,7 +64,7 @@ interface SettingRow {
 export async function getSetting<K extends SettingKey>(db: PhoneDb, key: K): Promise<SettingDefaults[K]>
 export async function getSetting<T>(db: PhoneDb, key: string, fallback: T): Promise<T>
 export async function getSetting(db: PhoneDb, key: string, fallback?: unknown): Promise<unknown> {
-  const row = await getRecord<SettingRow>(db, 'settings', key)
+  const row = await db.store.get<SettingRow>('settings', key)
   if (row) return row.value
   if (fallback !== undefined) return fallback
   return (SETTING_DEFAULTS as unknown as Record<string, unknown>)[key]
@@ -72,15 +73,24 @@ export async function getSetting(db: PhoneDb, key: string, fallback?: unknown): 
 export async function setSetting<K extends SettingKey>(db: PhoneDb, key: K, value: SettingDefaults[K]): Promise<void>
 export async function setSetting(db: PhoneDb, key: string, value: unknown): Promise<void>
 export async function setSetting(db: PhoneDb, key: string, value: unknown): Promise<void> {
-  await putRecord(db, 'settings', { key, value } satisfies SettingRow)
+  // Phase 301 (M26-2): a value that JSON cannot hold losslessly (CryptoKey, Date, Map, typed array, undefined field) never reaches the store, so it can never reach SQLite silently.
+  assertJsonSafe(value, `setting ${key}`)
+  await db.store.put('settings', { key, value } satisfies SettingRow)
+}
+
+/** The ONE write path for session material that is not JSON (today: the PWA vault's non-extractable `CryptoKey`, key `secret.syncVaultKey`).
+ *  Only `secret.*` keys are accepted. STUB for Phase 307, which replaces the app-side behaviour (Android Keystore) behind this name; the browser behaviour is today's. */
+export async function setSecretRaw(db: PhoneDb, key: string, value: unknown): Promise<void> {
+  if (!key.startsWith(SECRET_SETTING_PREFIX)) throw new Error(`setSecretRaw: only "${SECRET_SETTING_PREFIX}*" keys are allowed`)
+  await db.store.put('settings', { key, value } satisfies SettingRow)
 }
 
 /** Removes the stored value so the default applies again. */
 export async function resetSetting(db: PhoneDb, key: string): Promise<void> {
-  await deleteRecord(db, 'settings', key)
+  await db.store.delete('settings', key)
 }
 
 export async function getAllSettings(db: PhoneDb): Promise<Record<string, unknown>> {
-  const rows = await getAllRecords<SettingRow>(db, 'settings')
+  const rows = await db.store.getAll<SettingRow>('settings')
   return Object.fromEntries(rows.map((r) => [r.key, r.value]))
 }

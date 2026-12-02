@@ -7,20 +7,24 @@ import { computeBackupStatus, exportBackup, getBackupStatus, importBackup, parse
 import { acquireWriterLock, type ChannelLike, type LockManagerLike } from '../platform/writerLock'
 import { formatBytes, readStorageHealth, requestPersistence } from '../platform/storage'
 
+const rawOpen = (factory: IDBFactory, name: string): Promise<IDBDatabase> => new Promise((res, rej) => { const r = factory.open(name); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
 const NOW = new Date('2026-10-21T10:00:00.000Z')
 const fresh = (writer?: { held: boolean }): Promise<PhoneDb> => openPhoneDb({ factory: new IDBFactory(), writer })
 
 describe('open and upgrade', () => {
   it('creates every store with its indexes at DB_VERSION', async () => {
-    const db = await fresh()
-    expect(db.idb.name).toBe(DB_NAME)
-    expect(db.idb.version).toBe(DB_VERSION)
-    expect([...db.idb.objectStoreNames].sort()).toEqual([...STORE_NAMES].sort())
-    const bills = db.idb.transaction('bills').objectStore('bills')
-    expect([...bills.indexNames].sort()).toEqual(['bill_date', 'deleted_at', 'party_id', 'po_number'])
-    expect(db.idb.transaction('bill_revisions').objectStore('bill_revisions').keyPath).toEqual(['bill_id', 'revision'])
-    expect(db.idb.transaction('sync_aside').objectStore('sync_aside').keyPath).toEqual(['kind', 'rec_id'])
+    const factory = new IDBFactory()
+    const db = await openPhoneDb({ factory })
     db.close()
+    const idb = await rawOpen(factory, DB_NAME) // the schema is read through a raw connection: PhoneDb no longer exposes IndexedDB (Phase 304)
+    expect(idb.name).toBe(DB_NAME)
+    expect(idb.version).toBe(DB_VERSION)
+    expect([...idb.objectStoreNames].sort()).toEqual([...STORE_NAMES].sort())
+    const bills = idb.transaction('bills').objectStore('bills')
+    expect([...bills.indexNames].sort()).toEqual(['bill_date', 'deleted_at', 'party_id', 'po_number'])
+    expect(idb.transaction('bill_revisions').objectStore('bill_revisions').keyPath).toEqual(['bill_id', 'revision'])
+    expect(idb.transaction('sync_aside').objectStore('sync_aside').keyPath).toEqual(['kind', 'rec_id'])
+    idb.close()
   })
   it('reopening keeps data; a database newer than the app is refused with "newer-version"', async () => {
     const factory = new IDBFactory()
@@ -145,10 +149,7 @@ describe('backup', () => {
     const dst = await fresh()
     const res = await importBackup(dst, file.blob, () => NOW)
     expect(res.counts).toMatchObject({ bills: 1, bill_rows: 1, parties: 1, sync_record_state: 1 })
-    const row = await new Promise<{ totals: { grand: string } }>((resolve) => {
-      const r = dst.idb.transaction('bills').objectStore('bills').get('b1')
-      r.onsuccess = () => resolve(r.result)
-    })
+    const row = (await dst.store.get<{ totals: { grand: string } }>('bills', 'b1'))!
     expect(row.totals.grand).toBe('1250.50')
     expect(await getSetting(dst, 'theme.name')).toBe('light')
     expect(await getMetaValue(dst, 'last_import_at')).toBe(NOW.toISOString())

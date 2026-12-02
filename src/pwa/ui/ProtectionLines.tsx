@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { isNativeApp } from '../native/platform'
 import { KEEP_MY_DATA_LABEL, persistBanner, unsyncedLine, type ProtectionActionId, type ProtectionState } from '../platform/protectionState'
 
 /** Layout of one line (tokens only). Not `q3-banner`: the new layouts replace banners with the status pill (their tests check that). */
@@ -12,12 +13,14 @@ export function ProtectionLines(props: {
   persistApi: boolean
   canInstall: boolean
   canSync: boolean
+  /** Phase 307: app mode. Absent = `isNativeApp()`. */
+  native?: boolean
   disabled?: boolean
   onAction: (id: ProtectionActionId | 'sync') => void
 }): ReactElement | null {
   const { state } = props
   if (!state) return null
-  const banner = persistBanner(state, { persistApi: props.persistApi, canInstall: props.canInstall })
+  const banner = persistBanner(state, { persistApi: props.persistApi, canInstall: props.canInstall, native: props.native ?? isNativeApp() })
   const line = unsyncedLine(state, props.linked)
   if (!banner && !line) return null
   return (

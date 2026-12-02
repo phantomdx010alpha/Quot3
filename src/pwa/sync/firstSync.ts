@@ -3,14 +3,14 @@ import { isPriceKind } from '../../shared/sync/priceListRecords'
 import { planSync, planCounts, type LocalEntry, type PlanCounts, type RemoteEntry, type SyncPlan } from '../../shared/sync/diff'
 import { createProgressTracker, type SyncProgress } from '../../shared/sync/progress'
 import { cursorAfterCompare } from '../../shared/sync/pull'
-import { txDone, type PhoneDb } from '../data/db'
+import type { PhoneDb } from '../data/db'
 import { ensureClockOffset } from './clock'
 import type { PriceSyncInfo } from './priceSyncWords'
 import { SERVER_MISSING_KEY } from './priceSyncWords'
 import { toSyncFailure } from './errors'
 import { listLocalHashes } from './encode'
 import { enqueueManyTx, type EnqueueItem } from './outbox'
-import { listStates, putStateTx } from './recordState'
+import { listStates, putStatesTx, type RecordState } from './recordState'
 import { SYNC_META, readCursor, setCursorTx, setRawTx } from './syncMeta'
 import { PHONE_MANIFEST_PAGE, type PhoneManifestRow, type PhoneSharedPort } from './transport'
 
@@ -201,25 +201,23 @@ export async function applyFirstSync(deps: Pick<FirstSyncDeps, 'db' | 'now'>, pr
   const deferred = floorSeq > 0 ? seqs.filter((s) => s < floorSeq).length : 0
 
   const currentCursor = await readCursor(db) // read BEFORE the transaction opens: nothing but IndexedDB requests may happen inside it
-  const tx = db.idb.transaction(['meta', 'sync_record_state', 'sync_outbox'], 'readwrite')
-  const done = txDone(tx)
-  done.catch(() => undefined)
   const lw: { v: number | null } = { v: null }
   const want = (seq: number): void => { if (lw.v === null || seq < lw.v) lw.v = seq }
   const toQueue: EnqueueItem[] = []
+  const stateRows: RecordState[] = []
   let skipped = 0
-  try {
+  {
     // Customers (and merges) are queued before bills: the outbox sorts parties first anyway, this keeps the creation order obvious.
     for (const kind of PHONE_RECORD_KINDS) {
       const plan = t.plansByKind.get(kind) as SyncPlan
       const states = t.stateByKind.get(kind)
       const locals = t.localByKind.get(kind)
-      for (const s of plan.skip) { putStateTx(tx, { kind, recId: s.recId, baseVersion: s.version, baseHash: s.hash, serverSeq: s.serverSeq, syncedAt: at }); skipped++ }
+      for (const s of plan.skip) { stateRows.push({ kind, recId: s.recId, baseVersion: s.version, baseHash: s.hash, serverSeq: s.serverSeq, syncedAt: at }); skipped++ }
       // Upload / conflict: build on the server version the phone knows; nothing is claimed about the content (empty base hash).
       const build = (recId: string, baseVersion: number, serverSeq: number): void => {
         if (baseVersion <= 0) return // new on the server: the push says base_version 0
         const st = states?.get(recId)
-        putStateTx(tx, { kind, recId, baseVersion, baseHash: st?.baseHash ?? '', serverSeq: st?.serverSeq ?? serverSeq, syncedAt: st?.syncedAt ?? null })
+        stateRows.push({ kind, recId, baseVersion, baseHash: st?.baseHash ?? '', serverSeq: st?.serverSeq ?? serverSeq, syncedAt: st?.syncedAt ?? null })
       }
       const queue = (recId: string): void => {
         const l = locals?.get(recId)
@@ -232,29 +230,27 @@ export async function applyFirstSync(deps: Pick<FirstSyncDeps, 'db' | 'now'>, pr
         want(d.serverSeq)
       }
     }
-    enqueueManyTx(tx, toQueue, at)
     const cursor = cursorAfterCompare(currentCursor, lw.v, t.highestSeq)
-    setCursorTx(tx, cursor)
-    setRawTx(tx, SYNC_META.floorSeq, floorSeq)
-    setRawTx(tx, SYNC_META.deferredBills, deferred)
-    setRawTx(tx, SYNC_META.compareDone, at)
-    setRawTx(tx, SERVER_MISSING_KEY, !preview.priceList.available) // Phase 248: lets the status screen keep saying "no Price List on this server"
-    await done
+    // ONE store transaction: record states, outbox rows and the meta keys commit together or not at all.
+    await db.store.transaction(['meta', 'sync_record_state', 'sync_outbox'], 'readwrite', async (tx) => {
+      await putStatesTx(tx, stateRows)
+      await enqueueManyTx(tx, toQueue, at)
+      await setCursorTx(tx, cursor)
+      await setRawTx(tx, SYNC_META.floorSeq, floorSeq)
+      await setRawTx(tx, SYNC_META.deferredBills, deferred)
+      await setRawTx(tx, SYNC_META.compareDone, at)
+      await setRawTx(tx, SERVER_MISSING_KEY, !preview.priceList.available) // Phase 248: lets the status screen keep saying "no Price List on this server"
+    })
     return { queued: toQueue.length, skipped, cursor, deferredBills: deferred, floorSeq }
-  } catch (e) {
-    try { tx.abort() } catch { /* already finished */ }
-    await done.catch(() => undefined)
-    throw e
   }
 }
 
 /** "Load older bills": lifts the floor and starts the pull from the beginning (records already held are skipped by their remembered version). */
 export async function requestOlderBills(db: PhoneDb): Promise<void> {
-  db.assertWritable()
-  const tx = db.idb.transaction('meta', 'readwrite')
-  setRawTx(tx, SYNC_META.floorSeq, 0)
-  setRawTx(tx, SYNC_META.deferredBills, 0)
-  setCursorTx(tx, 0)
-  await txDone(tx)
+  await db.store.transaction(['meta'], 'readwrite', async (tx) => {
+    await setRawTx(tx, SYNC_META.floorSeq, 0)
+    await setRawTx(tx, SYNC_META.deferredBills, 0)
+    await setCursorTx(tx, 0)
+  })
 }
 

@@ -24,3 +24,15 @@ bills_data.db
 bills_data.db-*
 *.legacy-pricelist.db
 docs/reference/legacy_app/bills_data.db
+
+# Phase 308 (M26): Android app web build and Android build output
+dist-app/
+android/.gradle/
+android/build/
+android/**/build/
+android/local.properties
+android/.idea/
+android/captures/
+android/**/.cxx/
+*.jks
+*.keystore

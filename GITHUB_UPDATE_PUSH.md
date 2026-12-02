@@ -314,3 +314,131 @@ git checkout main
 
 3. Vercel builds the `pwa` branch (Deployments page: wait for Ready). On the phone: open the app, accept "New version, reload", Profile says 0.1.65.
 4. Then redo the checklist lines D6-D8 and D10 in `docs/M25_OWNER_CHECKLIST.md` (a real UPI app scan, WhatsApp share of the QR image).
+
+## 13. Milestone 26 (Phases 299-313; PLANNED 2026-12-02, nothing built or run): the Android app in the same release
+
+**Status (Phase 312, 2026-12-02): Milestone 26 is built; the workflow, the signing, the updater and the update prompt exist (13a, 13b); the gate release is 13c (0.1.68 [A]). None of it was run on GitHub or on a phone from the sandbox. Sections 1-12 and the exe steps are unchanged.** Each release phase writes its own exact steps here with the real version (13a = Release A in Phase 309, 13b = Release B in Phase 311, 13c = the gate in Phase 312), as Phases 256, 273 and 296 did. Until Phase 309 NOTHING in this guide changes: the exe is released exactly as in sections 1-5 and the PWA exactly as in sections 8 and 12d.
+**What will change from Phase 309 on (so nobody is surprised):**
+- ONE tag `vX.Y.Z` builds the Windows installer AND a signed Android APK, and ONE release carries: `Quot3-Setup-X.Y.Z.exe`, its `.blockmap`, `latest.yml`, `Quot3-X.Y.Z.apk`, `quot3-web-X.Y.Z.zip`, `quot3-web.json` (uploaded last). The tag still must equal `package.json` `"version"`.
+- **The old rule "phone only: no tag" stops being enough for the APP.** The PWA on Vercel still deploys from the `pwa` branch with no tag. An installed Android app only receives a change when a tag is pushed (its update comes from the release). A tag also rebuilds the exe, so installed PCs will offer an update that has no desktop change; that is harmless and expected.
+- The Android job is separate from the desktop job: if it fails (red), the exe is still published by its own job; fix and re-run the failed job, or ship the next higher version. The app's update only sees a release once `quot3-web.json` exists.
+- **One-time owner setup before 309** (full steps in `docs/ANDROID_SIGNING.md`, written in Phase 309): make the keystore with `keytool`, keep TWO backups, add the four secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Never commit the keystore, never paste a password anywhere. **If the keystore is lost, no new APK can be installed over an old app: everyone uninstalls first and the app's local data is gone (sync and Export are the safety net).**
+- Installing: download the APK from the release page on the phone, allow "install unknown apps" once, tap "Install anyway" if Play Protect asks. Updating the web layer needs no APK: the app checks, downloads, and the owner taps Reload.
+- `release.yml` may be edited only in Phase 309 (the one phase the owner allows to); the desktop steps are copied unchanged. Do not touch `electron-builder.yml`, `updaterPort.ts` or the `publish:` block.
+
+**Phase 299 note (2026-12-02, docs only):** the exact job layout of `release.yml` (create-release -> desktop -> android, manifest uploaded last), the release asset names, the `versionCode` rule (0.1.66 = 166) and the keystore plan are frozen in `API_CONTRACTS.md` M26-8, M26-9 and M26-12. Nothing in sections 1-12 changes until Phase 309; this phase pushed no tag and bumped no version.
+
+
+## 13a. Release A = 0.1.66 [A] (Phase 309, 2026-12-02): the first release that carries the Android app. Exact steps for the owner
+
+**Phase 309 changed `.github/workflows/release.yml` (the one phase allowed to). Nothing was run on GitHub from the sandbox: the first real run is yours.** What the workflow is now: THREE jobs. `release-notes` (ubuntu) checks the tag and creates the release with the `schema: N` first line; `desktop` (windows) is the old exe build, its steps unchanged; `android` (ubuntu) runs beside `desktop`, builds and signs the APK and uploads `Quot3-0.1.66.apk`, `quot3-web-0.1.66.zip` and, LAST, `quot3-web.json`.
+
+**Before the push (once; skip if done): `docs/ANDROID_SIGNING.md` steps 1-4** (keystore, two backups, four GitHub secrets). Without them the exe still builds, the Android job stops at the signing step naming the missing secret, and the manifest is never uploaded, so installed apps see no update.
+
+1. Extract the changed-files zip over `C:\Users\Ankush\Desktop\vvvv\release\quot3` ("Replace the files").
+2. VS Code > Terminal > New Terminal:
+
+```powershell
+git add .
+git commit -m "Phase 309: CI Android job, signing, combined release, version 0.1.66"
+git push origin main
+git tag v0.1.66
+git push origin v0.1.66
+```
+
+3. GitHub > Actions > the run called **Release**. Three jobs appear: `release-notes` (seconds), then `desktop` (about 3-5 minutes) and `android` (about 6-12 minutes the first time, Gradle downloads a lot). Green ticks on all three = done.
+4. Releases > `v0.1.66` must list six files: `Quot3-Setup-0.1.66.exe`, `Quot3-Setup-0.1.66.exe.blockmap`, `latest.yml`, `Quot3-0.1.66.apk`, `quot3-web-0.1.66.zip`, `quot3-web.json`.
+5. The PC updates as before (Settings > Updates > Check for updates). The phone steps are in `docs/M26_OWNER_CHECKLIST.md` section A.
+
+**The new rule (from this release on): a change that must reach the installed Android app needs a tag.** The app updates from the release's `quot3-web.json`, not from Vercel. (The browser PWA on Vercel still deploys from the `pwa` branch with no tag.) A tag also rebuilds the exe, so PCs may offer an update with no desktop change; harmless. A tag must equal `package.json` `"version"`, and the next one must be higher (the Android job refuses an equal or lower `versionCode`: 0.1.66 = 166, 0.1.67 = 167, 0.2.0 = 200).
+
+**If a native file changes** (anything under `android/`, `capacitor.config.ts`, or a `@capacitor/*`, `@capacitor-community/*`, `@capgo/*`, `@aparajita/*` dependency in `package.json`), `app-native.json` must say `{ "nativeSince": <this release's versionCode> }` in the same commit; the Android job fails early with that exact message otherwise. A web-only release leaves it alone, so older APKs keep getting web updates.
+
+**How to read a red Android job (GitHub > Actions > Release > `android` > click the red step):**
+- *Check the tag...* / *Check versionCode and app-native.json*: the message says what to change (version, or `nativeSince`). Fix, commit, and ship the NEXT version number (a published number is never reused).
+- *Install the Android SDK...*: GitHub or Google was briefly down. Re-run the failed job.
+- *Write the signing keystore* / *Build the signed APK* naming a missing secret: add it (`docs/ANDROID_SIGNING.md` step 4), then **Re-run failed jobs**.
+- *Build the signed APK* with a Gradle error: send me the last 40 lines. Do not paste any password; none is printed.
+- *Check the APK is signed*: the keystore password or alias is wrong, or no keystore was given.
+- The upload steps: re-run the failed job; uploading uses `--clobber`, so a second run replaces the files.
+
+**Why the exe is unaffected when the Android job fails:** `desktop` only waits for `release-notes`, not for `android`, and has no step that touches the APK. A red Android job leaves a normal exe release and no `quot3-web.json`; installed apps simply see nothing new. Re-run the Android job, or ship a higher version.
+
+**Not verified (needs a real GitHub run and a real phone):** the YAML itself, the Android SDK / JDK setup actions, the Gradle build, the signature, the install. The workflow text is covered by `src/__tests__/releaseWorkflow309.test.ts` only (job order, unchanged desktop steps, the `schema:` line, manifest uploaded last, no secret in plain text).
+
+
+## 13b. Release B = 0.1.67 [A] (Phase 311, 2026-12-02): the first release that lets an installed app update itself. Exact steps for the owner
+
+**Phase 311 changed only the app's own screens and words (About shows the update status line and a "Check for updates" button; Profile and the diagnostics text show the kind, versions and last check). Nothing was run on GitHub or on a phone from the sandbox.** `release.yml` was NOT touched. Because Phase 310 added the live-update plugin (a NATIVE dependency), `app-native.json` now says `{ "nativeSince": 167 }` in this same commit: the Android job fails early with that exact message if it does not.
+
+**Before the push:** Release A (0.1.66, section 13a) must already be tagged and installed on the phone, otherwise there is nothing to update FROM.
+
+1. Extract the changed-files zip over `C:\Users\Ankush\Desktop\vvvv\release\quot3` ("Replace the files").
+2. VS Code > Terminal > New Terminal:
+
+```powershell
+git add .
+git commit -m "Phase 311: native-update prompt, update status line, version 0.1.67"
+git push origin main
+git tag v0.1.67
+git push origin v0.1.67
+```
+
+3. GitHub > Actions > the run called **Release**: `release-notes`, `desktop` and `android` must all show green ticks. Releases > `v0.1.67` must list six files: `Quot3-Setup-0.1.67.exe`, its `.blockmap`, `latest.yml`, `Quot3-0.1.67.apk`, `quot3-web-0.1.67.zip`, `quot3-web.json`.
+
+**How to test an update from 0.1.66 to 0.1.67 (phone with the 0.1.66 app installed, online):**
+1. Open the app, then Settings > About. The status line reads like: `App 0.1.66 (web bundle 0.1.66, app file 0.1.66) - not checked yet`.
+2. Tap **Check for updates** (or wait about 45 seconds after opening the app). The line changes to `New version downloaded, reload when ready` and the usual banner "New version available." appears.
+3. Save any open bill, then tap **Reload** on the banner. The app restarts on 0.1.67. About now reads `App 0.1.67 (web bundle 0.1.67, app file 0.1.66) - last checked HH:MM, up to date`. The "app file" stays 0.1.66 because a web update does not change the APK; that is correct.
+4. Offline check: switch on airplane mode and tap Check for updates. The line must say `Could not check: offline`.
+
+**Important:** the 0.1.66 APK does NOT contain the updater plugin's final form unless 0.1.66 was built after Phase 310. If About on the 0.1.66 app has no status line at all, that APK predates the updater: install the 0.1.67 APK by hand once (download `Quot3-0.1.67.apk` from the release page on the phone); later releases then update themselves.
+
+**How to fake a newer native level (to see "A new app file is needed" without a real new APK):** make a test release whose `quot3-web.json` has `minNative` higher than the installed `versionCode` (for 0.1.67 that is 167, so use `minNative: 168`), on a release you can delete afterwards. About then reads `... - A new app file is needed (X.Y.Z)` and a button **Download the new app file** opens the manifest's `apkUrl` in the phone's browser. Nothing is installed by the app itself: you tap the downloaded file and allow the install as in section 13a. Delete the test release afterwards.
+
+**Not verified (needs a real phone and a real GitHub run):** the whole path above, that the system browser opens the GitHub download address, and that the plugin applies and rolls back as designed. The words and the button logic are covered by `src/pwa/__tests__/updateStatus311.test.ts` with fakes only.
+
+## 13c. Release C = 0.1.68 [A] (Phase 312, 2026-12-02): the Milestone 26 gate. Exact steps for the owner
+
+**Phase 312 added no feature.** It reconciled the docs, re-ran the named tests of Phases 299-311 (264 of 267 passed; the 3 failures were pre-existing or fixed, see `PHASE_STATUS.md`), left `release.yml` untouched and set the version to 0.1.68. Nothing was run on GitHub or on a phone from the sandbox. `app-native.json` still says `{ "nativeSince": 167 }`: 0.1.68 changes no native part, so an app already on the 0.1.67 APK takes 0.1.68 as a web update (no new APK to install).
+
+**Order matters:** push 0.1.66 (13a), then 0.1.67 (13b), then 0.1.68, each as its own tag, OR (if you did not push the earlier ones) push this one alone: the workflow checks only that the tag equals `package.json` and that `versionCode` / `app-native.json` do not go backwards against the previous tag. The keystore and the four secrets (`docs/ANDROID_SIGNING.md`) must exist before the first tag that carries the app.
+
+1. Extract the changed-files zip over `C:\Users\Ankush\Desktop\vvvv\release\quot3` ("Replace the files").
+2. VS Code > Terminal > New Terminal:
+
+```powershell
+git add .
+git commit -m "Phase 312: Milestone 26 QA gate, version 0.1.68"
+git push origin main
+git tag v0.1.68
+git push origin v0.1.68
+```
+
+3. GitHub > Actions > **Release**: `release-notes`, `desktop` and `android` all green. Releases > `v0.1.68` lists six files: `Quot3-Setup-0.1.68.exe`, its `.blockmap`, `latest.yml`, `Quot3-0.1.68.apk`, `quot3-web-0.1.68.zip`, `quot3-web.json` (uploaded last).
+4. Fill `docs/M26_OWNER_CHECKLIST.md` on the phone (sections A-F) and send the result; that file is the input of Phase 313.
+
+**STANDING RELEASE RULE (from now on):**
+- ONE tag `vX.Y.Z` = one release = exe + APK + web zip + manifest. The tag must equal `package.json` `"version"`.
+- A change that must reach the Android app needs a tag. The PWA on Vercel still deploys from the `pwa` branch with no tag. A tag also makes installed PCs offer an update; harmless.
+- A change to anything native (a new `@capacitor/*` or plugin, `android/**`, `capacitor.config.ts`) must raise `app-native.json` `nativeSince` to the new `versionCode` (major*10000 + minor*100 + patch, so 0.1.68 = 168) in the same commit; the app then shows "A new app file is needed" and the owner installs the new APK over the old one. A web-only change leaves `nativeSince` alone.
+- Never change the Capacitor identity (`appId`, scheme, hostname) and never lose or replace the keystore (the same keystore must sign every APK). `release.yml`, `electron-builder.yml`, `updaterPort.ts` and the `publish:` block are not edited outside a phase that says so.
+
+**Final layout of a release (what each job does):** `release-notes` (ubuntu) checks the tag and creates the release; `desktop` (windows) builds and uploads the exe, `.blockmap` and `latest.yml`; `android` (ubuntu) builds the web bundle, copies it into `android/`, signs the APK from the four secrets, checks the signature, zips the web bundle and uploads `Quot3-X.Y.Z.apk`, `quot3-web-X.Y.Z.zip` and, LAST, `quot3-web.json`. `desktop` and `android` run in parallel; one can be re-run alone.
+
+**Troubleshooting the Android job**
+
+| What you see | Cause and fix |
+|---|---|
+| `android` job red at "Check versionCode and app-native.json against the previous tag" | `versionCode` went backwards, or `nativeSince` is higher than the new `versionCode`. Fix the version or `app-native.json`, delete the wrong remote tag (`git push origin --delete vX.Y.Z`), tag again |
+| `android` job red at "Write the signing keystore" or "Build the signed APK" | One of the four secrets is missing, mis-typed or the base64 text has line breaks (`docs/ANDROID_SIGNING.md`). Re-create the secret; Settings > Secrets does not show values, so paste again; re-run the failed job |
+| `android` job red at the SDK step | The SDK platform / build-tools could not be installed on that runner. Re-run once; if it repeats send the last 40 lines |
+| `android` job red at "Check the APK is signed" | The APK came out unsigned: the keystore or alias is wrong. Do not publish it; fix the secrets and re-run |
+| Release has the exe but no `.apk` / `quot3-web.json` | The `android` job failed. The exe is fine. Fix and re-run only that job (or ship the next higher version). The app sees an update only once `quot3-web.json` exists |
+| The phone says "App not installed" over an old app | The new APK is signed with a DIFFERENT keystore, or its versionCode is lower. Same keystore is mandatory; otherwise uninstall first (local data is lost; sync and Export are the safety net) |
+| Play Protect warns on install | Expected for a sideloaded APK: "More details" > "Install anyway" |
+| About shows no update status line | That APK predates the updater (before Phase 310). Install the newest APK by hand once; later releases update themselves |
+| About says "Could not update: the download did not pass its check" | The zip's SHA-256 differs from the manifest. Re-run the `android` job so both are made together |
+| About says "Not updated: this phone holds newer data than that version can read" | The manifest's `schemaMax` is lower than the phone's database. Ship a higher version; never roll the data backwards |
+
+**Not verified (real phone / real GitHub run needed):** everything in this section and in `docs/M26_OWNER_CHECKLIST.md`. Claude never wrote any of it as "verified".

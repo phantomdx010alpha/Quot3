@@ -5,16 +5,22 @@ import { getMeta } from '../data/metaRepo'
 import { resetPhoneData } from '../data/resetData'
 import { useSeatRights } from './useSeatRights'
 import { getSetting } from '../data/settingsRepo'
-import { formatBytes, readStorageHealth, requestPersistence, type StorageEnv, type StorageHealth } from '../platform/storage'
+import { isNativeApp } from '../native/platform'
+import { blobToBase64, loadNativePorts } from '../native/ports'
+import { formatBytes, readStorageHealthFor, requestPersistence, type StorageEnv, type StorageHealth } from '../platform/storage'
 import { browserMarkerStore } from '../platform/clearedData'
 import { browserInstallEnv } from '../platform/installPrompt'
-import { installedWord, markersWord, unsyncedLine, type ProtectionState } from '../platform/protectionState'
+import { APP_KEPT_LABEL, APP_KEPT_VALUE, APP_SIZE_LABEL, APP_STORAGE_WORDS, installedWord, markersWord, unsyncedLine, type ProtectionState } from '../platform/protectionState'
 import { readProtection } from './protectionRead'
 import { plainText } from './kit/plainWords'
 import { PriceStorageNote } from './PriceSyncLines'
 import { lastExportText, nextResetStep, type ResetStep } from './settingsModel'
 
-function browserDownload(blob: Blob, name: string): void {
+export function browserDownload(blob: Blob, name: string): void {
+  if (isNativeApp()) { // Phase 308: the app saves into the Documents folder through the native ports
+    void blobToBase64(blob).then(async (base64) => (await loadNativePorts()).saveFile({ name, mime: blob.type, base64 }))
+    return
+  }
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url; a.download = name
@@ -49,12 +55,13 @@ export function SettingsStorage(props: {
   const [reset, setReset] = useState<ResetStep>('idle')
   const [busy, setBusy] = useState(false)
   const [noteTick, setNoteTick] = useState(0)
+  const native = isNativeApp() // Phase 307: the app shows its own words and the database size, not the browser's
   const env = props.storageEnv ?? (typeof navigator !== 'undefined' ? (navigator as StorageEnv) : {})
   const nowDate = (): Date => (props.now ? props.now() : new Date())
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      setHealth(await readStorageHealth(env))
+      setHealth(await readStorageHealthFor(env, db, native))
       if (props.plain) try { // [A] new layouts only: classic's Storage page DOM is pinned (classicParity)
         const inst = browserInstallEnv()
         const r = await readProtection(db, { env, installed: inst ? inst.isStandalone() : null, engine: props.engine ?? null, local: browserMarkerStore() })
@@ -110,8 +117,18 @@ export function SettingsStorage(props: {
   return (
     <section className="q3-set" aria-label="Storage and backup">
       <h2 className="q3-h2">Storage and backup</h2>
-      <div className="q3-row"><span>Kept by the browser</span><span>{yn(health?.persisted ?? null)}</span></div>
-      <div className="q3-row"><span>Used</span><span>{formatBytes(health?.usageBytes ?? null)} of {formatBytes(health?.quotaBytes ?? null)}</span></div>
+      {native ? (
+        <>
+          <div className="q3-row"><span>{APP_KEPT_LABEL}</span><span>{APP_KEPT_VALUE}</span></div>
+          <div className="q3-row"><span>{APP_SIZE_LABEL}</span><span>{formatBytes(health?.usageBytes ?? null)}</span></div>
+          <p className="q3-muted" data-testid="app-storage-words">{APP_STORAGE_WORDS}</p>
+        </>
+      ) : (
+        <>
+          <div className="q3-row"><span>Kept by the browser</span><span>{yn(health?.persisted ?? null)}</span></div>
+          <div className="q3-row"><span>Used</span><span>{formatBytes(health?.usageBytes ?? null)} of {formatBytes(health?.quotaBytes ?? null)}</span></div>
+        </>
+      )}
       {prot ? (
         <>
           <div className="q3-row" data-testid="protect-installed"><span>Installed as an app</span><span>{installedWord(prot.state)}</span></div>
@@ -122,7 +139,7 @@ export function SettingsStorage(props: {
       ) : null}
       <div className="q3-row"><span>{props.plain ? plainText('Last export') : 'Last export'}</span><span>{lastExportText(lastExport, nowDate())}</span></div>
       {props.plain ? <PriceStorageNote db={db} refreshKey={noteTick} /> : null}
-      {health?.persisted === false && health.persistApiAvailable ? (
+      {!native && health?.persisted === false && health.persistApiAvailable ? (
         <button type="button" className="q3-btn" disabled={!canWrite} onClick={() => void requestPersistence(env).then(refresh)}>Ask the browser to keep my data</button>
       ) : null}
       {canExport && status && status.state !== 'ok' ? <p className="q3-note q3-note-warn" role="status">{status.state === 'never' ? 'This phone has bills but no backup file yet. Export one.' : `Your last backup is ${status.daysSince} days old. Export a new one.`}</p> : null}

@@ -6,7 +6,7 @@
  *  - soft delete and restore bump `revision` (a tombstone must supersede the live copy for sync);
  *  - the totals cache and the item row count are rewritten on every save by `serializeBill` (shared calc, decimal strings);
  *  - the round-off flag is stamped from the `calc.roundOff` setting on every save, and totals always read it through `getBillOptions`.
- *  Everything goes through ONE readwrite transaction: no non-IndexedDB `await` happens inside it. Stored rows keep the shared
+ *  Everything goes through ONE readwrite store transaction (Phase 301: `db.store.transaction`): only `tx` methods are awaited inside it. Stored rows keep the shared
  *  record shape (`BillRecord` / `BillRowRecord`, camelCase) plus the snake_case index fields of the Phase 175 store. */
 import '../../shared/format'
 import { deserializeBill, serializeBill, type BillRecord, type BillRowRecord } from '../../shared/billModel'
@@ -15,7 +15,8 @@ import { ROUND_OFF_SETTING_KEY } from '../../shared/calc/billOptions'
 import { resolveFormat } from '../../shared/format/registry'
 import { formatPoNumber } from '../../shared/po'
 import type { Bill, IsoDateTime, PartySnapshot, SyncState } from '../../shared/types'
-import { getRecord, reqToPromise, txDone, type PhoneDb, type StoreName } from './db'
+import type { PhoneDb, StoreName } from './db'
+import type { StoreReader, StoreTx } from './store'
 import { getSetting } from './settingsRepo'
 import { OLD_BILLS_VIEW_ONLY, isOlderThanToday } from '../../shared/seatRights'
 import { assertSeatRight } from './seatRights'
@@ -69,11 +70,11 @@ export interface BillsOptions {
   newId?: () => string
   /** Newest revisions kept per bill. */
   revisionCap?: number
-  /** Called synchronously inside the transaction (it may `put` into other stores of `tx`). A throw aborts the whole change. */
-  inTx?: (tx: IDBTransaction, info: BillChangeInfo) => void
+  /** Called INSIDE the transaction and awaited (Phase 301; it may `put` into other stores of `tx`; only `tx` methods may be awaited in it). A throw aborts the whole change. */
+  inTx?: (tx: StoreTx, info: BillChangeInfo) => Promise<void> | void
   /** Phase 177: finds or creates the customer for the bill's party snapshot INSIDE the save transaction (see `partiesRepo.saveBillWithParty`).
-   *  Used only when the input carries no explicit `partyId` and the format has a customer (not a branch name). May `await` IndexedDB requests of `tx` only. */
-  resolveParty?: (tx: IDBTransaction, party: PartySnapshot, at: IsoDateTime) => Promise<string | null>
+   *  Used only when the input carries no explicit `partyId` and the format has a customer (not a branch name). May `await` methods of `tx` only. */
+  resolveParty?: (tx: StoreTx, party: PartySnapshot, at: IsoDateTime) => Promise<string | null>
 }
 
 /** The sync stores are in the transaction so the `inTx` hook (Phase 179 outbox / record state) commits or rolls back WITH the bill. */
@@ -91,29 +92,18 @@ interface MetaRow { key: string; value: unknown }
 export interface StoredRevision { bill_id: string; revision: number; saved_at: string; saved_by_branch: string; snapshot_json: string }
 
 const defaultNewId = (): string => globalThis.crypto.randomUUID()
-export const rowRange = (billId: string): IDBKeyRange => IDBKeyRange.bound([billId, 0], [billId, Number.MAX_SAFE_INTEGER])
 
-/** Runs `fn` in one readwrite transaction. A thrown error aborts it (nothing is written) and is rethrown unchanged. */
-async function runTx<T>(db: PhoneDb, fn: (tx: IDBTransaction) => Promise<T>): Promise<T> {
+/** Runs `fn` in one readwrite store transaction. A thrown error aborts it (nothing is written) and is rethrown unchanged. */
+function runTx<T>(db: PhoneDb, fn: (tx: StoreTx) => Promise<T>): Promise<T> {
   db.assertWritable()
-  const tx = db.idb.transaction(TX_STORES, 'readwrite')
-  const done = txDone(tx)
-  done.catch(() => undefined) // an abort we caused is reported through `fn`'s error, never as an unhandled rejection
-  let out: T
-  try {
-    out = await fn(tx)
-  } catch (e) {
-    try { tx.abort() } catch { /* already finished */ }
-    await done.catch(() => undefined)
-    throw e
-  }
-  await done
-  return out
+  return db.store.transaction(TX_STORES, 'readwrite', fn)
 }
 
-async function readBranch(tx: IDBTransaction): Promise<{ id: string; prefix: string; counter: number }> {
-  const meta = tx.objectStore('meta')
-  const get = async (k: string): Promise<unknown> => ((await reqToPromise(meta.get(k))) as MetaRow | undefined)?.value
+/** Index range of one bill's rows / revisions (`[billId, 0]`..`[billId, MAX]`); exported for the sync files (Phase 303). */
+export const billRowsOf = (billId: string) => ({ lower: [billId, 0], upper: [billId, Number.MAX_SAFE_INTEGER] }) as const
+
+async function readBranch(tx: StoreReader): Promise<{ id: string; prefix: string; counter: number }> {
+  const get = async (k: string): Promise<unknown> => (await tx.get<MetaRow>('meta', k))?.value
   const id = await get('branch_id')
   const prefix = await get('po_prefix')
   const counter = await get('po_counter')
@@ -123,15 +113,14 @@ async function readBranch(tx: IDBTransaction): Promise<{ id: string; prefix: str
   return { id, prefix, counter: typeof counter === 'number' && Number.isInteger(counter) && counter >= 0 ? counter : 0 }
 }
 
-async function readRows(tx: IDBTransaction, billId: string): Promise<StoredRow[]> {
-  return (await reqToPromise(tx.objectStore('bill_rows').index('bill_id_idx').getAll(rowRange(billId)))) as StoredRow[]
+async function readRows(tx: StoreReader, billId: string): Promise<StoredRow[]> {
+  return tx.query<StoredRow>('bill_rows', 'bill_id_idx', billRowsOf(billId))
 }
 
 /** The PO number the next new bill would get (for the editor header). Read-only; may differ if another save lands first. */
 export async function peekNextPoNumber(db: PhoneDb): Promise<string | null> {
-  const tx = db.idb.transaction('meta', 'readonly')
   try {
-    const b = await readBranch(tx)
+    const b = await db.store.transaction(['meta'], 'readonly', (tx) => readBranch(tx))
     return formatPoNumber(b.prefix, b.counter + 1)
   } catch (e) {
     if (e instanceof BillError && e.code === 'NO_BRANCH') return null
@@ -163,8 +152,7 @@ export async function saveBill(db: PhoneDb, input: SaveBillInput, opts: BillsOpt
   const branchParty = resolveFormat(prepared.formatId).partyMode === 'branch'
 
   return runTx(db, async (tx) => {
-    const bills = tx.objectStore('bills')
-    const head = (await reqToPromise(bills.get(prepared.id))) as StoredBill | undefined
+    const head = await tx.get<StoredBill>('bills', prepared.id)
     // Phase 291 (M25-5): without `editOldBills` a bill whose stored date or new date is before today (the phone's local date) is view only.
     if (isOlderThanToday(prepared.billDate, now()) || (head && isOlderThanToday(head.billDate, now()))) assertSeatRight('editOldBills', 'change older bills', undefined, OLD_BILLS_VIEW_ONLY)
     let poSeq: number
@@ -188,7 +176,7 @@ export async function saveBill(db: PhoneDb, input: SaveBillInput, opts: BillsOpt
       const branch = await readBranch(tx)
       poSeq = branch.counter + 1
       poNumber = formatPoNumber(branch.prefix, poSeq)
-      tx.objectStore('meta').put({ key: 'po_counter', value: poSeq } satisfies MetaRow)
+      await tx.put('meta', { key: 'po_counter', value: poSeq } satisfies MetaRow)
       revision = 1
       createdAt = at
       branchId = branch.id
@@ -203,32 +191,31 @@ export async function saveBill(db: PhoneDb, input: SaveBillInput, opts: BillsOpt
     const { bill: record, rows } = serializeBill(final)
 
     // Rows: replace the whole set (a row removed in the editor must disappear).
-    const rowStore = tx.objectStore('bill_rows')
-    for (const old of await readRows(tx, record.id)) rowStore.delete(old.id)
-    for (const r of rows) rowStore.put(toStoredRow(r))
-    bills.put(toStoredBill(record))
+    for (const old of await readRows(tx, record.id)) await tx.delete('bill_rows', old.id)
+    if (rows.length > 0) await tx.putMany('bill_rows', rows.map(toStoredRow))
+    await tx.put('bills', toStoredBill(record))
 
     // Revision history, count-based (a delete / restore bumps `revision` without a row, as on desktop).
-    const revs = tx.objectStore('bill_revisions')
-    revs.put({ bill_id: record.id, revision, saved_at: at, saved_by_branch: branchId, snapshot_json: JSON.stringify({ bill: record, rows }) } satisfies StoredRevision)
-    const all = (await reqToPromise(revs.getAll(IDBKeyRange.bound([record.id, 0], [record.id, Number.MAX_SAFE_INTEGER])))) as StoredRevision[]
+    await tx.put('bill_revisions', { bill_id: record.id, revision, saved_at: at, saved_by_branch: branchId, snapshot_json: JSON.stringify({ bill: record, rows }) } satisfies StoredRevision)
+    const all = await tx.getAll<StoredRevision>('bill_revisions', billRowsOf(record.id))
     all.sort((x, y) => y.revision - x.revision)
-    for (const old of all.slice(cap)) revs.delete([old.bill_id, old.revision])
+    for (const old of all.slice(cap)) await tx.delete('bill_revisions', [old.bill_id, old.revision])
 
     // The open-bill draft is done once the bill is saved (same transaction: no window where both are wrong).
-    tx.objectStore('drafts').delete(record.id)
+    await tx.delete('drafts', record.id)
 
-    opts.inTx?.(tx, { billId: record.id, revision, branchId, op: 'save', created: !head })
+    await opts.inTx?.(tx, { billId: record.id, revision, branchId, op: 'save', created: !head })
     return { id: record.id, poNumber, poSeq, revision, partyId, createdAt, updatedAt: at, roundOff: final.roundOff === 1 ? 1 : 0, created: !head }
   })
 }
 
 /** A live (not deleted) bill. `NOT_FOUND` for a missing or trashed id; `DAMAGED` when the stored data fails validation. */
 export async function getBill(db: PhoneDb, id: string): Promise<Bill> {
-  const tx = db.idb.transaction(['bills', 'bill_rows'], 'readonly')
-  const head = (await reqToPromise(tx.objectStore('bills').get(id))) as StoredBill | undefined
-  if (!head || head.deletedAt !== null) throw new BillError('NOT_FOUND', 'Bill not found.')
-  const rows = await readRows(tx, id)
+  const { head, rows } = await db.store.transaction(['bills', 'bill_rows'], 'readonly', async (tx) => {
+    const h = await tx.get<StoredBill>('bills', id)
+    if (!h || h.deletedAt !== null) throw new BillError('NOT_FOUND', 'Bill not found.')
+    return { head: h, rows: await readRows(tx, id) }
+  })
   const parsed = deserializeBill(head, rows)
   if (!parsed.ok) throw new BillError('DAMAGED', `This bill’s stored data is damaged (${parsed.error}).`)
   return parsed.data
@@ -266,8 +253,7 @@ function toHead(r: StoredBill): BillHead {
 
 /** All live bills (default) or all trashed bills, newest bill date first, then newest PO. */
 export async function listBillHeads(db: PhoneDb, o: { trashed?: boolean } = {}): Promise<BillHead[]> {
-  const tx = db.idb.transaction('bills', 'readonly')
-  const all = (await reqToPromise(tx.objectStore('bills').getAll())) as StoredBill[]
+  const all = await db.store.getAll<StoredBill>('bills')
   const wantTrash = o.trashed === true
   return all
     .filter((r) => (r.deletedAt !== null) === wantTrash)
@@ -279,17 +265,16 @@ async function flip(db: PhoneDb, ids: readonly string[], op: 'delete' | 'restore
   const at = (opts.now ?? (() => new Date()))().toISOString()
   const unique = [...new Set(ids)]
   return runTx(db, async (tx) => {
-    const bills = tx.objectStore('bills')
     const changed: string[] = []
     const missing: string[] = []
     for (const id of unique) {
-      const head = (await reqToPromise(bills.get(id))) as StoredBill | undefined
+      const head = await tx.get<StoredBill>('bills', id)
       const live = head !== undefined && head.deletedAt === null
       if (!head || (op === 'delete' ? !live : live)) { missing.push(id); continue }
       const next: StoredBill = { ...head, deletedAt: op === 'delete' ? at : null, deleted_at: op === 'delete' ? at : null, updatedAt: at, revision: head.revision + 1 }
-      bills.put(next)
+      await tx.put('bills', next)
       changed.push(id)
-      opts.inTx?.(tx, { billId: id, revision: next.revision, branchId: head.branchId, op, created: false })
+      await opts.inTx?.(tx, { billId: id, revision: next.revision, branchId: head.branchId, op, created: false })
     }
     return { changed, missing }
   })
@@ -310,12 +295,11 @@ export async function restoreBills(db: PhoneDb, ids: readonly string[], opts: Bi
 
 /** Stored revisions of a bill, newest first (raw snapshots; the compare screen is not built on the phone [A]). */
 export async function listRevisions(db: PhoneDb, billId: string): Promise<StoredRevision[]> {
-  const tx = db.idb.transaction('bill_revisions', 'readonly')
-  const all = (await reqToPromise(tx.objectStore('bill_revisions').getAll(IDBKeyRange.bound([billId, 0], [billId, Number.MAX_SAFE_INTEGER])))) as StoredRevision[]
+  const all = await db.store.getAll<StoredRevision>('bill_revisions', billRowsOf(billId))
   return all.sort((a, c) => c.revision - a.revision)
 }
 
 /** True when a bill with this id exists at all (live or trashed). */
 export async function billExists(db: PhoneDb, id: string): Promise<boolean> {
-  return (await getRecord<StoredBill>(db, 'bills', id)) !== undefined
+  return (await db.store.get<StoredBill>('bills', id)) !== undefined
 }

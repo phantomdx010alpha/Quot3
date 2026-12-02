@@ -1,9 +1,10 @@
 import { encodeRecord, type EncodedRecord, type RecordKind } from '../../shared/sync/codecV2'
 import { correctedEditedAt } from '../../shared/sync/diff'
 import { PRICE_DATA_KEY, isPriceKind } from '../../shared/sync/priceListRecords'
-import { reqToPromise, type PhoneDb } from '../data/db'
+import type { PhoneDb } from '../data/db'
+import type { StoreTx } from '../data/store'
 import { PRICE_STORE } from '../data/priceListRepo'
-import { rowRange, type StoredBill, type StoredRow } from '../data/billsRepo'
+import { billRowsOf, type StoredBill, type StoredRow } from '../data/billsRepo'
 
 /**
  * Phase 179 - builds the v2 record (`codecV2.encodeRecord`) of a local bill or customer AT SEND TIME from the IndexedDB stores, exactly as the
@@ -21,20 +22,21 @@ const ms = (iso: string): number => { const n = Date.parse(iso); return Number.i
 export const billRecordOf = (s: StoredBill): Obj => omit(s as unknown as Obj, BILL_INDEX_FIELDS)
 export const billRowRecordOf = (s: StoredRow): Obj => omit(s as unknown as Obj, ['bill_id'])
 
+const ENCODE_STORES = ['bills', 'bill_rows', 'parties', 'price_tiers', 'price_categories', 'price_tabs', 'price_rows'] as const
 export interface EncodeOptions { offsetMs: number | null; appVer: string }
 
-export async function encodeLocalInTx(tx: IDBTransaction, kind: RecordKind, recId: string, o: EncodeOptions): Promise<EncodedRecord | null> {
+export async function encodeLocalInTx(tx: StoreTx, kind: RecordKind, recId: string, o: EncodeOptions): Promise<EncodedRecord | null> {
   if (kind === 'bill') {
-    const head = (await reqToPromise(tx.objectStore('bills').get(recId))) as StoredBill | undefined
+    const head = await tx.get<StoredBill>('bills', recId)
     if (!head) return null
-    const rows = (await reqToPromise(tx.objectStore('bill_rows').index('bill_id_idx').getAll(rowRange(recId)))) as StoredRow[]
+    const rows = await tx.query<StoredRow>('bill_rows', 'bill_id_idx', billRowsOf(recId))
     return encodeRecord({
       kind: 'bill', recId, data: { bill: billRecordOf(head), rows: rows.map(billRowRecordOf) }, deleted: head.deletedAt !== null,
       editedAt: correctedEditedAt(ms(head.updatedAt), o.offsetMs), appVer: o.appVer
     })
   }
   if (kind === 'party') {
-    const p = (await reqToPromise(tx.objectStore('parties').get(recId))) as (Obj & { updatedAt: string; deletedAt: string | null }) | undefined
+    const p = await tx.get<Obj & { updatedAt: string; deletedAt: string | null }>('parties', recId)
     if (!p) return null
     return encodeRecord({
       kind: 'party', recId, data: { party: omit(p, ['name_norm']) }, deleted: p.deletedAt !== null,
@@ -42,7 +44,7 @@ export async function encodeLocalInTx(tx: IDBTransaction, kind: RecordKind, recI
     })
   }
   if (isPriceKind(kind)) { // Phase 244: the stored row IS the shared record (unknown fields kept), so the hash equals the PC's for the same content
-    const rec = (await reqToPromise(tx.objectStore(PRICE_STORE[kind]).get(recId))) as (Obj & { updatedAt: string; deletedAt: string | null }) | undefined
+    const rec = await tx.get<Obj & { updatedAt: string; deletedAt: string | null }>(PRICE_STORE[kind], recId)
     if (!rec) return null
     return encodeRecord({ kind, recId, data: { [PRICE_DATA_KEY[kind]]: rec }, deleted: rec.deletedAt !== null, editedAt: correctedEditedAt(ms(rec.updatedAt), o.offsetMs), appVer: o.appVer })
   }
@@ -51,7 +53,7 @@ export async function encodeLocalInTx(tx: IDBTransaction, kind: RecordKind, recI
 
 /** Same, in its own read transaction. `null` = the record is not here (purged): nothing to send. */
 export async function encodeLocal(db: PhoneDb, kind: RecordKind, recId: string, o: EncodeOptions): Promise<EncodedRecord | null> {
-  return encodeLocalInTx(db.idb.transaction(['bills', 'bill_rows', 'parties', 'price_tiers', 'price_categories', 'price_tabs', 'price_rows'], 'readonly'), kind, recId, o)
+  return db.store.transaction(ENCODE_STORES, 'readonly', (tx) => encodeLocalInTx(tx, kind, recId, o))
 }
 
 export interface LocalHash { recId: string; hash: string; deleted: boolean; revision: number }
@@ -60,8 +62,8 @@ export interface LocalHash { recId: string; hash: string; deleted: boolean; revi
 export async function listLocalHashes(db: PhoneDb, kind: RecordKind, o: EncodeOptions): Promise<LocalHash[]> {
   const out: LocalHash[] = []
   if (kind !== 'bill' && kind !== 'party' && !isPriceKind(kind)) return out
-  const tx = db.idb.transaction(['bills', 'bill_rows', 'parties', 'price_tiers', 'price_categories', 'price_tabs', 'price_rows'], 'readonly')
-  const ids = (await reqToPromise(tx.objectStore(kind === 'bill' ? 'bills' : kind === 'party' ? 'parties' : PRICE_STORE[kind]).getAllKeys())) as string[]
+  return db.store.transaction(ENCODE_STORES, 'readonly', async (tx) => {
+  const ids = (await tx.getAllKeys(kind === 'bill' ? 'bills' : kind === 'party' ? 'parties' : PRICE_STORE[kind])) as string[]
   for (const id of ids) {
     try {
       const e = await encodeLocalInTx(tx, kind, id, o)
@@ -71,4 +73,5 @@ export async function listLocalHashes(db: PhoneDb, kind: RecordKind, o: EncodeOp
     } catch { /* an unencodable record is left out of the compare; the push worker blames it when it is queued */ }
   }
   return out
+  })
 }

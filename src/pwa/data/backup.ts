@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PhoneDbError, STORE_NAMES, countRecords, txDone, type PhoneDb, type StoreName } from './db'
+import { PhoneDbError, STORE_NAMES, type PhoneDb, type StoreName } from './db'
 import { getAllSettings, SECRET_SETTING_PREFIX, SETTING_DEFAULTS } from './settingsRepo'
 import { getMeta, setMetaValue } from './metaRepo'
 import { assertSeatRight } from './seatRights'
@@ -26,13 +26,7 @@ export function backupFileName(now: Date): string {
 }
 
 async function readStore(db: PhoneDb, name: StoreName): Promise<Record<string, unknown>[]> {
-  const tx = db.idb.transaction(name, 'readonly')
-  const store = tx.objectStore(name)
-  const rows = await new Promise<Record<string, unknown>[]>((resolve, reject) => {
-    const r = store.getAll()
-    r.onsuccess = () => resolve(r.result as Record<string, unknown>[])
-    r.onerror = () => reject(r.error)
-  })
+  const rows = await db.store.getAll<Record<string, unknown>>(name)
   return name === 'settings' ? rows.filter((r) => !String(r.key).startsWith(SECRET_SETTING_PREFIX)) : rows
 }
 
@@ -105,30 +99,22 @@ export async function importBackup(db: PhoneDb, file: Blob | string, now: () => 
     .filter(([k]) => k.startsWith(SECRET_SETTING_PREFIX))
     .map(([key, value]) => ({ key, value }))
 
-  const tx = db.idb.transaction([...STORE_NAMES], 'readwrite')
   const counts: Record<string, number> = {}
   try {
-    for (const name of STORE_NAMES) {
-      const store = tx.objectStore(name)
-      store.clear()
-      const rows = backup.stores[name] ?? []
-      for (const row of rows) store.put(row) // a row without its key throws DataError here and aborts the transaction
-      counts[name] = rows.length
-    }
-    for (const row of secretRows) tx.objectStore('settings').put(row)
-    tx.objectStore('meta').put({ key: 'last_import_at', value: now().toISOString() })
+    await db.store.transaction([...STORE_NAMES], 'readwrite', async (tx) => {
+      for (const name of STORE_NAMES) {
+        await tx.clear(name)
+        const rows = backup.stores[name] ?? []
+        if (rows.length > 0) await tx.putMany(name, rows) // a row without its key is refused here and aborts the transaction
+        counts[name] = rows.length
+      }
+      if (secretRows.length > 0) await tx.putMany('settings', secretRows)
+      await tx.put('meta', { key: 'last_import_at', value: now().toISOString() })
+    })
   } catch (e) {
-    try {
-      tx.abort()
-    } catch {
-      /* already finished */
-    }
-    await txDone(tx).catch(() => undefined)
+    if (e instanceof PhoneDbError) throw e
     throw new PhoneDbError('bad-backup', `The backup has a damaged record (${e instanceof Error ? e.message : String(e)}). Nothing was changed.`)
   }
-  await txDone(tx).catch((e: unknown) => {
-    throw new PhoneDbError('bad-backup', `The backup could not be restored (${e instanceof Error ? e.message : String(e)}). Nothing was changed.`)
-  })
   return { counts, appVersion: backup.app_version, exportedAt: backup.exported_at }
 }
 
@@ -151,7 +137,7 @@ export function computeBackupStatus(input: { lastExportAt: string | null; hasDat
 export async function getBackupStatus(db: PhoneDb, now: Date = new Date()): Promise<BackupStatus> {
   const meta = await getMeta(db)
   const reminder = (await readReminderDays(db)) ?? SETTING_DEFAULTS['backup.reminderDays']
-  const hasData = (await countRecords(db, 'bills')) > 0
+  const hasData = (await db.store.count('bills')) > 0
   return computeBackupStatus({ lastExportAt: meta.last_export_at, hasData, now, reminderDays: reminder })
 }
 

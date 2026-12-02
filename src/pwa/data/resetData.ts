@@ -1,4 +1,4 @@
-import { txDone, type PhoneDb, type StoreName } from './db'
+import type { PhoneDb, StoreName } from './db'
 import { assertSeatRight } from './seatRights'
 
 /** "Reset phone data" (Phase 185). Erases the bills, customers, drafts and the sync bookkeeping on THIS phone only.
@@ -10,18 +10,10 @@ export const RESET_STORES = ['bills', 'bill_rows', 'bill_revisions', 'parties', 
 export async function resetPhoneData(db: PhoneDb): Promise<void> {
   assertSeatRight('exportData', 'reset the phone\'s data')
   db.assertWritable()
-  const tx = db.idb.transaction([...RESET_STORES, 'meta'], 'readwrite')
-  const done = txDone(tx)
-  done.catch(() => undefined)
-  try {
-    for (const name of RESET_STORES) tx.objectStore(name).clear()
-    tx.objectStore('meta').put({ key: 'server_seq', value: null })
+  await db.store.transaction([...RESET_STORES, 'meta'], 'readwrite', async (tx) => {
+    for (const name of RESET_STORES) await tx.clear(name)
+    await tx.put('meta', { key: 'server_seq', value: null })
     // Phase 292: the "had data" marker in `meta` is cleared too, so an erase the person chose is never reported as a browser wipe.
-    tx.objectStore('meta').put({ key: 'protect.had_data', value: false })
-  } catch (e) {
-    try { tx.abort() } catch { /* already finished */ }
-    await done.catch(() => undefined)
-    throw e
-  }
-  await done
+    await tx.put('meta', { key: 'protect.had_data', value: false })
+  })
 }

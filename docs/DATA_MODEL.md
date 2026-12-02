@@ -206,3 +206,7 @@ Backup: the SQLite online backup includes these tables automatically (no emptied
 - `price_log(id autoincrement, at, seat_no null, branch_id, entity, entity_id, op, path, before_json (unused), after_json)`; `after_json` = `{ deviceKind, changes, count }`. Local only; trimmed by `pricelist.log.retentionDays`.
 - `price_import_map(legacy_key pk, row_id, source_fingerprint, imported_at, edited_since_import)`: empty until Phase 237.
 No foreign keys (soft deletes and later sync tombstones). A category / tab delete soft-deletes its live children with the SAME `deleted_at`; restore brings back exactly those. Not cleared by "Start fresh" Level 1; cleared by Level 2 (new database) and by "Clear Price List" (tiers kept [A]). The backup copies them with the rest of the database.
+
+
+## Milestone 26 phone store on SQLite (PLANNED 2026-12-02; frozen in Phase 299, built in Phases 305-306)
+The Android app keeps the SAME 14 phone stores listed in the Milestone 17 / 23 sections above, one SQLite table per store: key columns + the indexed columns + `json TEXT NOT NULL` holding the exact record the repo writes, so no content hash or sync record changes. Schema version = `PRAGMA user_version` with add-only JS upgrade steps. The PWA keeps IndexedDB; the backup file format (`quot3-phone-backup`) is store-name -> rows and works with both. See `docs/MILESTONE26_DESIGN.md` section 5.

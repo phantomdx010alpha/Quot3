@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import '../../shared/format'
 import { App as AppRaw, type AppProps } from '../App'
-import { openPhoneDb, putRecord, txDone, type PhoneDb } from '../data/db'
+import { openPhoneDb, putRecord, type PhoneDb } from '../data/db'
 import { setMetaValue } from '../data/metaRepo'
 import { resetPhoneData } from '../data/resetData'
 import type { MarkerStore } from '../platform/clearedData'
@@ -29,9 +29,7 @@ async function freshDb(): Promise<PhoneDb> {
   return openPhoneDb({ factory: new IDBFactory(), writer: { held: true } })
 }
 async function queue(db: PhoneDb, items: { kind: 'bill' | 'party'; recId: string }[]): Promise<void> {
-  const tx = db.idb.transaction('sync_outbox', 'readwrite')
-  enqueueManyTx(tx, items.map((i) => ({ ...i, op: 'upsert' as const, revision: 1 })), '2026-10-21T10:00:00Z')
-  await txDone(tx)
+  await db.store.transaction(['sync_outbox'], 'readwrite', (tx) => enqueueManyTx(tx, items.map((i) => ({ ...i, op: 'upsert' as const, revision: 1 })), '2026-10-21T10:00:00Z'))
 }
 function fakeLocal(initial: string | null = null): MarkerStore & { value: string | null } {
   const m = { value: initial, get: () => m.value, set: () => { m.value = '1' } }

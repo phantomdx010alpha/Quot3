@@ -9,7 +9,8 @@ import {
   type PermFlag, type PermFlags, type PermRecord
 } from '../../shared/pricelist/perms'
 import type { PriceKind } from '../../shared/sync/priceListRecords'
-import { getRecord, putRecord, reqToPromise, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
+import type { StoreTx } from './store'
 
 export const PERMS_KEY = 'pricelist.perms'
 export const REFUSED_KEY = 'pricelist.refused'
@@ -29,10 +30,10 @@ export function parseCachedPerms(raw: unknown): CachedPerms | null {
   return { seatNo: raw.seatNo, flags: normalizeFlags(raw.flags), at: typeof raw.at === 'string' ? raw.at : '' }
 }
 export async function readCachedPerms(db: PhoneDb): Promise<CachedPerms | null> {
-  return parseCachedPerms((await getRecord<MetaRow>(db, 'meta', PERMS_KEY))?.value)
+  return parseCachedPerms((await db.store.get<MetaRow>('meta', PERMS_KEY))?.value)
 }
 export async function writeCachedPerms(db: PhoneDb, answer: { seatNo: number; flags: unknown }, at: string): Promise<void> {
-  await putRecord(db, 'meta', { key: PERMS_KEY, value: { seatNo: answer.seatNo, flags: normalizeFlags(answer.flags), at } satisfies CachedPerms } satisfies MetaRow)
+  await db.store.put('meta', { key: PERMS_KEY, value: { seatNo: answer.seatNo, flags: normalizeFlags(answer.flags), at } satisfies CachedPerms } satisfies MetaRow)
 }
 
 // ---- last ask (Phase 255) ----------------------------------------------------------------------------------------------------
@@ -44,11 +45,11 @@ export function parseRightsAsk(raw: unknown): RightsAsk {
   return isObj(raw) ? { at: typeof raw.at === 'string' ? raw.at.slice(0, 40) : '', error: typeof raw.error === 'string' ? raw.error.slice(0, 300) : '' } : { at: '', error: '' }
 }
 export async function readRightsAsk(db: PhoneDb): Promise<RightsAsk> {
-  return parseRightsAsk((await getRecord<MetaRow>(db, 'meta', PERMS_STATUS_KEY))?.value)
+  return parseRightsAsk((await db.store.get<MetaRow>('meta', PERMS_STATUS_KEY))?.value)
 }
 export async function writeRightsAsk(db: PhoneDb, a: RightsAsk): Promise<void> {
   if (!db.canWrite()) return
-  await putRecord(db, 'meta', { key: PERMS_STATUS_KEY, value: { at: a.at, error: a.error.slice(0, 300) } satisfies RightsAsk } satisfies MetaRow)
+  await db.store.put('meta', { key: PERMS_STATUS_KEY, value: { at: a.at, error: a.error.slice(0, 300) } satisfies RightsAsk } satisfies MetaRow)
 }
 
 /** This phone's rights now: no sync = full; seat 1 = full; another seat = the cached flags; none cached = none [A]. */
@@ -92,20 +93,19 @@ export function parseRefused(raw: unknown): RefusedEntry[] {
   return Array.isArray(raw) ? raw.map(cleanEntry).filter((e): e is RefusedEntry => e !== null) : []
 }
 export async function readRefused(db: PhoneDb): Promise<RefusedEntry[]> {
-  return parseRefused((await getRecord<MetaRow>(db, 'meta', REFUSED_KEY))?.value)
+  return parseRefused((await db.store.get<MetaRow>('meta', REFUSED_KEY))?.value)
 }
 /** Adds (or replaces) one entry. Called INSIDE the push transaction (the `meta` store must be in it). Content is never stored: only ids, code, missing rights. */
-export async function keepRefusedTx(tx: IDBTransaction, e: { kind: string; recId: string; code?: string; missing?: readonly string[]; at: string }): Promise<void> {
-  const store = tx.objectStore('meta')
-  const cur = parseRefused(((await reqToPromise(store.get(REFUSED_KEY))) as MetaRow | undefined)?.value)
+export async function keepRefusedTx(tx: StoreTx, e: { kind: string; recId: string; code?: string; missing?: readonly string[]; at: string }): Promise<void> {
   const next = cleanEntry({ kind: e.kind, recId: e.recId, code: e.code ?? 'Q3P01', missing: e.missing ?? [], at: e.at })
+  const cur = parseRefused((await tx.get<MetaRow>('meta', REFUSED_KEY))?.value)
   if (!next) return
   const list = cur.filter((x) => !(x.kind === next.kind && x.recId === next.recId))
   list.push(next)
-  store.put({ key: REFUSED_KEY, value: list.slice(-REFUSED_KEEP_MAX) } satisfies MetaRow)
+  await tx.put('meta', { key: REFUSED_KEY, value: list.slice(-REFUSED_KEEP_MAX) } satisfies MetaRow)
 }
 export async function clearRefused(db: PhoneDb): Promise<void> {
-  await putRecord(db, 'meta', { key: REFUSED_KEY, value: [] } satisfies MetaRow)
+  await db.store.put('meta', { key: REFUSED_KEY, value: [] } satisfies MetaRow)
 }
 
 // ---- unsaved edit (draft) ---------------------------------------------------------------------------------------------------
@@ -120,14 +120,14 @@ export function parseDraft(raw: unknown): PriceDraft | null {
   return { rowId: raw.rowId.slice(0, 100), name: raw.name.slice(0, 1000), cells, at: typeof raw.at === 'string' ? raw.at : '' }
 }
 export async function readDraft(db: PhoneDb): Promise<PriceDraft | null> {
-  return parseDraft((await getRecord<MetaRow>(db, 'meta', DRAFT_KEY))?.value)
+  return parseDraft((await db.store.get<MetaRow>('meta', DRAFT_KEY))?.value)
 }
 /** Keeps the draft (a read-only tab keeps nothing: it cannot write). */
 export async function saveDraft(db: PhoneDb, d: PriceDraft): Promise<void> {
   if (!db.canWrite()) return
-  await putRecord(db, 'meta', { key: DRAFT_KEY, value: d } satisfies MetaRow)
+  await db.store.put('meta', { key: DRAFT_KEY, value: d } satisfies MetaRow)
 }
 export async function clearDraft(db: PhoneDb): Promise<void> {
   if (!db.canWrite()) return
-  await putRecord(db, 'meta', { key: DRAFT_KEY, value: null } satisfies MetaRow)
+  await db.store.put('meta', { key: DRAFT_KEY, value: null } satisfies MetaRow)
 }

@@ -5,10 +5,12 @@ import { readCachedPerms, rightsFor } from '../data/priceRights'
 import { listBillHeads } from '../data/billsRepo'
 import { getSeatRightsSnapshot, readCachedSeatRights, type SeatRightsSnapshot } from '../data/seatRights'
 import { getSetting } from '../data/settingsRepo'
-import { readStorageHealth, type StorageEnv } from '../platform/storage'
+import { isNativeApp } from '../native/platform'
+import { readStorageHealthFor, type StorageEnv } from '../platform/storage'
 import { effectiveCompany } from '../sync/companyProfile'
 import type { EngineStatus } from '../sync/engine'
 import { readSelfCheck } from '../sync/selfCheck'
+import { getUpdateStatus } from '../platform/updateStatus'
 import type { ProfileInput } from './profileModel'
 
 /** The slice of the sync engine the Profile page reads (the same shape the Dashboard uses). */
@@ -34,7 +36,7 @@ export async function loadProfileInput(
     effectiveCompany(db).catch(() => null),
     getSetting(db, 'company.master').catch(() => null),
     readPayments(db),
-    readStorageHealth(o.storageEnv ?? (typeof navigator !== 'undefined' ? (navigator as unknown as StorageEnv) : {})).catch(() => null)
+    readStorageHealthFor(o.storageEnv ?? (typeof navigator !== 'undefined' ? (navigator as unknown as StorageEnv) : {}), db, isNativeApp()).catch(() => null)
   ])
   let engine: ProfileInput['engine'] = null
   if (o.engine) {
@@ -52,6 +54,7 @@ export async function loadProfileInput(
     priceFlags: linked ? rightsFor(linked, cachedPerms) : null,
     counts: bills === null || parties === null || priceRows === null ? null : { bills, customers: parties, priceRows },
     storage,
+    ...(isNativeApp() ? { native: true, update: getUpdateStatus() } : {}),
     selfCheck,
     engine,
     company: company ? { name: company.name, hasPhone: company.phone.trim() !== '', hasAddress: company.address.trim() !== '', hasLogo: Boolean(company.logoDataUrl), fromCompanyDefault: Boolean(masterName) } : null,

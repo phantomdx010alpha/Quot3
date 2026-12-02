@@ -7,8 +7,8 @@ import { type DecodedRecord } from '../../shared/sync/codecV2'
 import { PRICE_DATA_KEY, isPriceKind, priceFingerprint, priceIncomingWins, type PriceKind } from '../../shared/sync/priceListRecords'
 import { nameKeyOf, uniqueName } from '../../shared/pricelist/structure'
 import { correctedEditedAt, resolveConflict } from '../../shared/sync/diff'
-import { reqToPromise } from '../data/db'
-import { REVISION_CAP_PER_BILL, rowRange, toStoredBill, toStoredRow, type StoredBill, type StoredRevision, type StoredRow } from '../data/billsRepo'
+import type { StoreTx } from '../data/store'
+import { REVISION_CAP_PER_BILL, billRowsOf, toStoredBill, toStoredRow, type StoredBill, type StoredRevision, type StoredRow } from '../data/billsRepo'
 import type { PartyRecord } from '../data/partiesRepo'
 import { PRICE_STORE } from '../data/priceListRepo'
 import { isAsideTx } from './aside'
@@ -57,54 +57,50 @@ type StoredParty = PartyRecord & { name_norm: string }
 const toStoredParty = (r: PartyRecord): StoredParty => ({ ...r, name_norm: r.nameNorm })
 const blank = (v: string | null | undefined): string | null => (v === null || v === undefined || v.trim() === '' ? null : v.trim())
 
-async function readRows(tx: IDBTransaction, billId: string): Promise<StoredRow[]> {
-  return (await reqToPromise(tx.objectStore('bill_rows').index('bill_id_idx').getAll(rowRange(billId)))) as StoredRow[]
-}
+const readRows = (tx: StoreTx, billId: string): Promise<StoredRow[]> => tx.query<StoredRow>('bill_rows', 'bill_id_idx', billRowsOf(billId))
 
 /** Writes the revision snapshot and prunes to the newest `cap` (the same count rule as `billsRepo.saveBill`). */
-async function putRevisionTx(tx: IDBTransaction, rec: BillRecord, rows: BillRowRecord[], savedAt: string, byBranch: string, cap: number): Promise<void> {
-  const revs = tx.objectStore('bill_revisions')
-  revs.put({ bill_id: rec.id, revision: rec.revision, saved_at: savedAt, saved_by_branch: byBranch, snapshot_json: JSON.stringify({ bill: rec, rows }) } satisfies StoredRevision)
-  const all = (await reqToPromise(revs.getAll(IDBKeyRange.bound([rec.id, 0], [rec.id, Number.MAX_SAFE_INTEGER])))) as StoredRevision[]
+async function putRevisionTx(tx: StoreTx, rec: BillRecord, rows: BillRowRecord[], savedAt: string, byBranch: string, cap: number): Promise<void> {
+  await tx.put('bill_revisions', { bill_id: rec.id, revision: rec.revision, saved_at: savedAt, saved_by_branch: byBranch, snapshot_json: JSON.stringify({ bill: rec, rows }) } satisfies StoredRevision)
+  const all = await tx.getAll<StoredRevision>('bill_revisions', billRowsOf(rec.id))
   all.sort((x, y) => y.revision - x.revision)
-  for (const old of all.slice(cap)) revs.delete([old.bill_id, old.revision])
+  for (const old of all.slice(cap)) await tx.delete('bill_revisions', [old.bill_id, old.revision])
 }
 
 /** A live customer for the bill's snapshot name (exact normalised name); created with the deterministic id when none exists (source: sync, never queued). */
-async function partyForSnapshot(tx: IDBTransaction, snap: { name: string; phone: string; address: string; transport: string }, at: string, d: ApplierDeps): Promise<string | null> {
+async function partyForSnapshot(tx: StoreTx, snap: { name: string; phone: string; address: string; transport: string }, at: string, d: ApplierDeps): Promise<string | null> {
   const norm = normalizePartyName(snap.name)
   if (norm === '') return null
-  const store = tx.objectStore('parties')
-  const same = ((await reqToPromise(store.index('name_norm').getAll(norm))) as StoredParty[]).filter((p) => p.deletedAt === null && (p.mergedInto ?? null) === null)
+  const same = (await tx.query<StoredParty>('parties', 'name_norm', norm)).filter((p) => p.deletedAt === null && (p.mergedInto ?? null) === null)
   same.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1))
   if (same[0]) return same[0].id
   if (d.orgId === null) return null // the phone does not know its organisation yet: no deterministic id to make
   const id = partyRecordId(d.orgId, norm)
-  const old = (await reqToPromise(store.get(id))) as StoredParty | undefined
+  const old = await tx.get<StoredParty>('parties', id)
   if (old) return old.deletedAt === null && (old.mergedInto ?? null) === null ? old.id : null // deleted / merged: that record decides, not a bill
-  store.put(toStoredParty({ id, name: snap.name.trim().replace(/\s+/g, ' '), nameNorm: norm, phone: blank(snap.phone), address: blank(snap.address), transport: blank(snap.transport), createdAt: at, updatedAt: at, deletedAt: null, mergedInto: null }))
+  await tx.put('parties', toStoredParty({ id, name: snap.name.trim().replace(/\s+/g, ' '), nameNorm: norm, phone: blank(snap.phone), address: blank(snap.address), transport: blank(snap.transport), createdAt: at, updatedAt: at, deletedAt: null, mergedInto: null }))
   return id
 }
 
 /** Follows `mergedInto` (a customer merged on the PC) to the customer it became. */
-async function followMerge(tx: IDBTransaction, id: string): Promise<string> {
+async function followMerge(tx: StoreTx, id: string): Promise<string> {
   let cur = id
   for (let hop = 0; hop < 8; hop++) {
-    const p = (await reqToPromise(tx.objectStore('parties').get(cur))) as StoredParty | undefined
+    const p = await tx.get<StoredParty>('parties', cur)
     if (!p || (p.mergedInto ?? null) === null) return cur
     cur = p.mergedInto as string
   }
   return cur
 }
 
-async function applyBill(tx: IDBTransaction, rec: DecodedRecord, ctx: ApplyContext, d: ApplierDeps): Promise<ApplyOutcome> {
+async function applyBill(tx: StoreTx, rec: DecodedRecord, ctx: ApplyContext, d: ApplierDeps): Promise<ApplyOutcome> {
   const incoming = rec.data.bill as BillRecord
   const rows = rec.data.rows as BillRowRecord[]
   if (incoming.id !== rec.recId) throw new Error('The record does not match its bill id.')
   if ((incoming.deletedAt !== null) !== rec.deleted) throw new Error('The record disagrees with itself about being deleted.')
   if (rows.some((x) => x.billId !== incoming.id)) throw new Error('A row of the record belongs to another bill.')
 
-  const head = (await reqToPromise(tx.objectStore('bills').get(incoming.id))) as StoredBill | undefined
+  const head = await tx.get<StoredBill>('bills', incoming.id)
   if (!head && (d.floorSeq ?? 0) > 0 && rec.serverSeq < (d.floorSeq as number)) return 'deferred'
   if (head && d.isOpen?.(incoming.id)) return 'held'
   const cap = Math.max(1, d.revisionCap ?? REVISION_CAP_PER_BILL)
@@ -119,16 +115,15 @@ async function applyBill(tx: IDBTransaction, rec: DecodedRecord, ctx: ApplyConte
       const mine = { editedAt: correctedEditedAt(Date.parse(head.updatedAt) || 0, ctx.offsetMs), branchId: d.localBranchId }
       const theirs = { editedAt: rec.editedAt, branchId: ctx.fromBranch ?? '' }
       if (resolveConflict(mine, theirs) === 'a') {
-        putStateTx(tx, { kind: 'bill', recId: rec.recId, baseVersion: rec.version, baseHash: rec.payloadHash, serverSeq: rec.serverSeq, syncedAt: at })
+        await putStateTx(tx, { kind: 'bill', recId: rec.recId, baseVersion: rec.version, baseHash: rec.payloadHash, serverSeq: rec.serverSeq, syncedAt: at })
         return 'kept_local'
       }
       // The received version is later: the unsent local change loses. It stays in the revision list (a delete / restore flip has no snapshot yet: make one).
       const lost = billRecordOf(head) as unknown as BillRecord
-      const revs = tx.objectStore('bill_revisions')
-      if ((await reqToPromise(revs.get([head.id, head.revision]))) === undefined) {
+      if ((await tx.get('bill_revisions', [head.id, head.revision])) === undefined) {
         await putRevisionTx(tx, { ...lost, syncState: head.syncState }, localRows.map(billRowRecordOf) as unknown as BillRowRecord[], head.updatedAt, head.branchId, cap + 1)
       }
-      dropUnsentTx(tx, 'bill', head.id)
+      await dropUnsentTx(tx, 'bill', head.id)
     }
   }
 
@@ -136,7 +131,7 @@ async function applyBill(tx: IDBTransaction, rec: DecodedRecord, ctx: ApplyConte
   let partyId: string | null = incoming.partyId
   if (partyId !== null) partyId = await followMerge(tx, partyId)
   if (incoming.deletedAt === null && resolveFormat(incoming.formatId).partyMode !== 'branch') {
-    const known = partyId !== null ? ((await reqToPromise(tx.objectStore('parties').get(partyId))) as StoredParty | undefined) : undefined
+    const known = partyId !== null ? await tx.get<StoredParty>('parties', partyId) : undefined
     if (!known) {
       try {
         const ps = partySnapshotSchema.safeParse(JSON.parse(incoming.partySnapshotJson))
@@ -147,49 +142,46 @@ async function applyBill(tx: IDBTransaction, rec: DecodedRecord, ctx: ApplyConte
 
   const revision = head ? head.revision + 1 : incoming.revision
   const record: BillRecord = { ...incoming, partyId, revision, syncState: 'synced' }
-  const rowStore = tx.objectStore('bill_rows')
-  if (head) for (const old of await readRows(tx, head.id)) rowStore.delete(old.id)
-  for (const r of rows) rowStore.put(toStoredRow(r))
-  tx.objectStore('bills').put(toStoredBill(record))
+  if (head) for (const old of await readRows(tx, head.id)) await tx.delete('bill_rows', old.id)
+  if (rows.length > 0) await tx.putMany('bill_rows', rows.map(toStoredRow))
+  await tx.put('bills', toStoredBill(record))
   await putRevisionTx(tx, record, rows, record.updatedAt, ctx.fromBranch ?? record.branchId, cap)
   return head ? 'updated' : 'inserted'
 }
 
-async function applyParty(tx: IDBTransaction, rec: DecodedRecord): Promise<ApplyOutcome> {
+async function applyParty(tx: StoreTx, rec: DecodedRecord): Promise<ApplyOutcome> {
   const p = rec.data.party as { id: string; name: string; phone: string | null; address: string | null; transport: string | null; createdAt: string; updatedAt: string; deletedAt: string | null; mergedInto?: string | null }
   if (p.id !== rec.recId) throw new Error('The record does not match its customer id.')
   if ((p.deletedAt !== null) !== rec.deleted) throw new Error('The record disagrees with itself about being deleted.')
   const nameNorm = normalizePartyName(p.name)
   if (nameNorm === '' && p.deletedAt === null) throw new Error('A customer needs a name.')
-  const store = tx.objectStore('parties')
-  const cur = (await reqToPromise(store.get(p.id))) as StoredParty | undefined
+  const cur = await tx.get<StoredParty>('parties', p.id)
   if (cur && !(p.updatedAt > cur.updatedAt)) return 'ignored'
-  store.put(toStoredParty({
+  await tx.put('parties', toStoredParty({
     id: p.id, name: p.name.trim().replace(/\s+/g, ' '), nameNorm, phone: p.phone, address: p.address, transport: p.transport,
     createdAt: cur?.createdAt ?? p.createdAt, updatedAt: p.updatedAt, deletedAt: p.deletedAt, mergedInto: p.mergedInto ?? null
   }))
   return cur ? 'updated' : 'inserted'
 }
 
-async function applyMerge(tx: IDBTransaction, rec: DecodedRecord): Promise<ApplyOutcome> {
+async function applyMerge(tx: StoreTx, rec: DecodedRecord): Promise<ApplyOutcome> {
   const m = rec.data.merge as { survivorId: string; mergedId: string; at: string }
   if (m.survivorId === m.mergedId) throw new Error('A customer cannot be merged into itself.')
-  const parties = tx.objectStore('parties')
-  const merged = (await reqToPromise(parties.get(m.mergedId))) as StoredParty | undefined
+  const merged = await tx.get<StoredParty>('parties', m.mergedId)
   if (rec.deleted) {
     // Undo: only the pointer on the merged customer is cleared (see the file note).
     if (!merged || (merged.mergedInto ?? null) !== m.survivorId) return 'ignored'
-    parties.put({ ...merged, mergedInto: null, deletedAt: null })
+    await tx.put('parties', { ...merged, mergedInto: null, deletedAt: null })
     return 'updated'
   }
   let changed = false
-  const bills = tx.objectStore('bills')
-  for (const b of (await reqToPromise(bills.index('party_id').getAll(m.mergedId))) as StoredBill[]) {
-    bills.put({ ...b, partyId: m.survivorId, party_id: m.survivorId })
+  const mine = await tx.query<StoredBill>('bills', 'party_id', m.mergedId)
+  if (mine.length > 0) {
+    await tx.putMany('bills', mine.map((b) => ({ ...b, partyId: m.survivorId, party_id: m.survivorId })))
     changed = true
   }
   if (merged && (merged.mergedInto ?? null) !== m.survivorId) {
-    parties.put({ ...merged, mergedInto: m.survivorId, deletedAt: merged.deletedAt ?? m.at })
+    await tx.put('parties', { ...merged, mergedInto: m.survivorId, deletedAt: merged.deletedAt ?? m.at })
     changed = true
   }
   return changed ? 'updated' : 'ignored'
@@ -201,16 +193,16 @@ async function applyMerge(tx: IDBTransaction, rec: DecodedRecord): Promise<Apply
  * (unknown fields kept) so its hash stays the server's. Two live categories (or tabs of one category) with the same name keep the received name
  * made unique, like the PC; two tiers with the same key keep the smaller id.
  */
-async function applyPrice(tx: IDBTransaction, rec: DecodedRecord): Promise<ApplyOutcome> {
+async function applyPrice(tx: StoreTx, rec: DecodedRecord): Promise<ApplyOutcome> {
   const kind = rec.kind as PriceKind
   const x = rec.data[PRICE_DATA_KEY[kind]] as Record<string, unknown> & { id: string; updatedAt: string; branchId: string; deletedAt: string | null; name?: string; key?: string; categoryId?: string }
   if (x.id !== rec.recId) throw new Error('The record does not match its Price List id.')
   if ((x.deletedAt !== null && x.deletedAt !== undefined) !== rec.deleted) throw new Error('The record disagrees with itself about being deleted.')
-  const store = tx.objectStore(PRICE_STORE[kind])
-  const cur = (await reqToPromise(store.get(x.id))) as (Record<string, unknown> & { updatedAt: string; branchId: string }) | undefined
+  const store = PRICE_STORE[kind]
+  const cur = await tx.get<Record<string, unknown> & { updatedAt: string; branchId: string }>(store, x.id)
   if (kind === 'price_tier') {
-    const clash = ((await reqToPromise(store.getAll())) as Array<{ id: string; key: string }>).find((t) => t.key === x.key && t.id !== x.id)
-    if (clash) { if (x.id < clash.id) store.delete(clash.id); else return 'ignored' }
+    const clash = (await tx.getAll<{ id: string; key: string }>(store)).find((t) => t.key === x.key && t.id !== x.id)
+    if (clash) { if (x.id < clash.id) await tx.delete(store, clash.id); else return 'ignored' }
   }
   if (cur) {
     if (priceFingerprint(kind, cur) === priceFingerprint(kind, x)) return 'ignored'
@@ -218,15 +210,15 @@ async function applyPrice(tx: IDBTransaction, rec: DecodedRecord): Promise<Apply
   }
   const out: Record<string, unknown> = { ...x }
   if ((kind === 'price_category' || kind === 'price_tab') && x.deletedAt === null && typeof x.name === 'string') {
-    const all = (await reqToPromise(store.getAll())) as Array<{ id: string; name: string; deletedAt: string | null; categoryId?: string }>
+    const all = await tx.getAll<{ id: string; name: string; deletedAt: string | null; categoryId?: string }>(store)
     const taken = all.filter((o) => o.id !== x.id && o.deletedAt === null && (kind === 'price_category' || o.categoryId === x.categoryId)).map((o) => o.name)
     if (taken.some((n) => nameKeyOf(n) === nameKeyOf(x.name as string))) out.name = uniqueName(x.name, taken)
   }
-  store.put(out)
+  await tx.put(store, out)
   return cur ? 'updated' : 'inserted'
 }
 
-export async function applyRecord(tx: IDBTransaction, rec: DecodedRecord, ctx: ApplyContext, d: ApplierDeps): Promise<ApplyOutcome> {
+export async function applyRecord(tx: StoreTx, rec: DecodedRecord, ctx: ApplyContext, d: ApplierDeps): Promise<ApplyOutcome> {
   if (!ctx.fromAside && (await isAsideTx(tx, rec.kind, rec.recId))) return 'ignored'
   switch (rec.kind) {
     case 'bill': return applyBill(tx, rec, ctx, d)

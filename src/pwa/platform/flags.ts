@@ -1,5 +1,7 @@
 /** Phone platform flags (Phase 174; contract: API_CONTRACTS.md, Milestone 17 section 1).
  *  Facts about the browser, not user settings. Every flag is false when the feature is missing. Desktop code never imports this. */
+import { isNativeApp } from '../native/platform'
+
 export const isPhone = true as const
 
 export interface Capabilities {
@@ -39,5 +41,10 @@ export function detectCapabilities(env: CapabilityEnv): Capabilities {
 export function readBrowserEnv(installPromptSeen: boolean): CapabilityEnv {
   const standalone =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches
+  if (typeof navigator !== 'undefined' && isNativeApp()) {
+    // Phase 308: no service worker and no install prompt in the app (the browser's `serviceWorker` object is hidden from the flags)
+    const { storage, canShare, share, locks } = navigator as unknown as { storage?: { persist?: unknown }; canShare?: unknown; share?: unknown; locks?: unknown }
+    return { navigator: { storage, canShare, share, locks }, installPromptSeen: false, standalone }
+  }
   return { navigator: typeof navigator === 'undefined' ? undefined : navigator, installPromptSeen, standalone }
 }

@@ -9,12 +9,7 @@ import { SERVER_MISSING_KEY, type PriceSyncStatus } from '../sync/priceSyncWords
 /** Items held = rows of kind `item` that are not deleted. Reads one store; a failure answers 0 rather than throwing. */
 export async function countPriceItems(db: PhoneDb): Promise<number> {
   try {
-    const tx = db.idb.transaction('price_rows', 'readonly')
-    const rows = await new Promise<{ kind?: unknown; deleted?: unknown }[]>((resolve, reject) => {
-      const r = tx.objectStore('price_rows').getAll()
-      r.onsuccess = () => resolve(r.result as { kind?: unknown; deleted?: unknown }[])
-      r.onerror = () => reject(r.error)
-    })
+    const rows = await db.store.getAll<{ kind?: unknown; deleted?: unknown }>('price_rows')
     return rows.filter((r) => r.kind === 'item' && !r.deleted).length
   } catch { return 0 }
 }

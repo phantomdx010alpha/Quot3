@@ -86,11 +86,34 @@ describe('import boundaries', () => {
       const rel = relative(SRC, file).split(sep).join('/')
       for (const spec of importsOf(file)) {
         if (spec.startsWith('@supabase/') && !rel.startsWith('main/sync/') && rel !== 'pwa/sync/supabaseTransport.ts') offenders.push(`${rel} -> ${spec}`)
-        if (spec === 'better-sqlite3' && !rel.startsWith('main/db/'))
+        // Phase 305: the ONE named exception is the Node test / tool driver of the phone's SQL store (never imported by app code).
+        if (spec === 'better-sqlite3' && !rel.startsWith('main/db/') && rel !== 'pwa/data/sqlite/nodeExec.ts')
           offenders.push(`${rel} -> ${spec}`)
       }
     }
     expect(offenders).toEqual([])
+  })
+
+  it('Phase 306 (M26-10 rule 2): Capacitor packages are imported only under pwa/native/ and pwa/data/sqlite/capacitor*.ts', () => {
+    const CAP = /^(@capacitor\/|@capacitor-community\/|@capgo\/|@aparajita\/)/
+    const offenders: string[] = []
+    for (const file of walk(SRC)) {
+      if (file.includes(`${sep}__tests__${sep}`)) continue
+      const rel = relative(SRC, file).split(sep).join('/')
+      const allowed = rel.startsWith('pwa/native/') || /^pwa\/data\/sqlite\/capacitor[^/]*\.ts$/.test(rel) || rel === 'pwa/sync/vaultKey.native.ts'
+      for (const spec of importsOf(file)) if (CAP.test(spec) && !allowed) offenders.push(`${rel} -> ${spec}`)
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('Phase 305: nodeExec.ts (better-sqlite3) is imported by no app file, only by tests', () => {
+    const importers: string[] = []
+    for (const file of walk(SRC)) {
+      if (file.includes(`${sep}__tests__${sep}`)) continue
+      const rel = relative(SRC, file).split(sep).join('/')
+      if (importsOf(file).some((s) => /(^|\/)nodeExec$/.test(s))) importers.push(rel)
+    }
+    expect(importers).toEqual([])
   })
 
   it('Phase 222 (M22): renderer and the phone never import the AI packages (they run only in the utility process)', () => {

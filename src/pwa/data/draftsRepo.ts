@@ -6,7 +6,7 @@ import '../../shared/format'
 import { normalizeBill } from '../../shared/billModel'
 import { isEntryBlank } from '../../shared/gridModel'
 import type { Bill } from '../../shared/types'
-import { deleteRecord, getAllRecords, getRecord, putRecord, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
 
 export interface DraftRecord {
   /** The bill id being edited (a new bill's id is made when the editor opens). */
@@ -35,13 +35,13 @@ export function isDraftWorthKeeping(bill: Pick<Bill, 'party' | 'rows'>): boolean
 /** Writes (or replaces) the draft of this bill. A bill with nothing typed deletes its draft instead. Returns whether a draft is now stored. */
 export async function saveDraft(db: PhoneDb, bill: Bill, o: { baseRevision?: number | null; now?: () => Date } = {}): Promise<boolean> {
   if (!isDraftWorthKeeping(bill)) {
-    await deleteRecord(db, 'drafts', bill.id)
+    await db.store.delete('drafts', bill.id)
     return false
   }
   const rec: DraftRecord = {
     id: bill.id, base_revision: o.baseRevision ?? null, saved_at: (o.now ?? (() => new Date()))().toISOString(), bill_json: JSON.stringify(bill)
   }
-  await putRecord(db, 'drafts', rec)
+  await db.store.put('drafts', rec)
   return true
 }
 
@@ -59,12 +59,12 @@ export function parseDraft(rec: DraftRecord | undefined): Draft | undefined {
 }
 
 export async function getDraft(db: PhoneDb, id: string): Promise<Draft | undefined> {
-  return parseDraft(await getRecord<DraftRecord>(db, 'drafts', id))
+  return parseDraft(await db.store.get<DraftRecord>('drafts', id))
 }
 
 /** Every readable draft, newest first. */
 export async function listDrafts(db: PhoneDb): Promise<Draft[]> {
-  const all = await getAllRecords<DraftRecord>(db, 'drafts')
+  const all = await db.store.getAll<DraftRecord>('drafts')
   return all.map(parseDraft).filter((d): d is Draft => d !== undefined).sort((a, b) => (a.savedAt < b.savedAt ? 1 : a.savedAt > b.savedAt ? -1 : 0))
 }
 
@@ -74,7 +74,7 @@ export async function latestDraft(db: PhoneDb): Promise<Draft | undefined> {
 }
 
 export async function deleteDraft(db: PhoneDb, id: string): Promise<void> {
-  await deleteRecord(db, 'drafts', id)
+  await db.store.delete('drafts', id)
 }
 
 export type DraftStatus = 'new' | 'current' | 'stale' | 'bill-deleted'
@@ -82,7 +82,7 @@ export type DraftStatus = 'new' | 'current' | 'stale' | 'bill-deleted'
 /** How a draft relates to the stored bill: `new` (never saved), `current` (the bill is still at the revision the draft opened),
  *  `stale` (the bill changed since, e.g. synced from another branch: recovering it would overwrite that), `bill-deleted` (in the trash). */
 export async function inspectDraft(db: PhoneDb, d: Draft): Promise<DraftStatus> {
-  const head = await getRecord<{ revision: number; deletedAt: string | null }>(db, 'bills', d.id)
+  const head = await db.store.get<{ revision: number; deletedAt: string | null }>('bills', d.id)
   if (!head) return 'new'
   if (head.deletedAt !== null) return 'bill-deleted'
   return d.baseRevision === head.revision ? 'current' : 'stale'

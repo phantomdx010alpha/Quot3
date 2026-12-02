@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Quot3</string>
+    <string name="title_activity_main">Quot3</string>
+    <string name="package_name">app.quot3.phone</string>
+    <string name="custom_url_scheme">app.quot3.phone</string>
+</resources>

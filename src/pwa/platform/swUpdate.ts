@@ -1,3 +1,5 @@
+import { isNativeApp } from '../native/platform'
+
 /** Service-worker registration and the "New version, reload" rule (Phase 174).
  *  Code is never swapped while a bill is unsaved: `canApplyUpdate` is the one gate (Phase 182+ feeds it the real unsaved flag). */
 export function canApplyUpdate(state: { readonly hasUnsavedWork: boolean }): boolean {
@@ -25,6 +27,7 @@ export function updateBannerModel(state: { readonly hasUnsavedWork: boolean }): 
 
 /** Registers `/sw.js`. Calls `onUpdateReady` when a new version is installed and waiting. Never throws. */
 export async function registerServiceWorker(onUpdateReady: (handle: UpdateHandle) => void): Promise<(() => Promise<void>) | null> {
+  if (isNativeApp()) return null // Phase 308: the app's files are bundled; no service worker (the web-layer updater is Phase 310)
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null
   try {
     const reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })

@@ -2,9 +2,10 @@ import { createProgressTracker, type SyncProgress } from '../../shared/sync/prog
 import { PUSH_BATCH_MAX_BYTES, PUSH_BATCH_ROWS, PUSH_KICK_DELAY_MS, PUSH_MAX_BATCHES_PER_RUN, pushDelayMs, type SharedBlock } from '../../shared/sync/push'
 import type { BillRecord, BillRowRecord } from '../../shared/billModel'
 import { isPriceKind } from '../../shared/sync/priceListRecords'
-import { reqToPromise, txDone, type PhoneDb } from '../data/db'
+import type { PhoneDb } from '../data/db'
+import type { StoreTx } from '../data/store'
 import { keepRefusedTx } from '../data/priceRights'
-import { REVISION_CAP_PER_BILL, rowRange, type StoredBill, type StoredRevision, type StoredRow } from '../data/billsRepo'
+import { REVISION_CAP_PER_BILL, billRowsOf, type StoredBill, type StoredRevision, type StoredRow } from '../data/billsRepo'
 import { ensureClockOffset } from './clock'
 import { billRecordOf, billRowRecordOf, encodeLocal } from './encode'
 import { classifyFailure, errText, Pause } from './failure'
@@ -90,7 +91,7 @@ export function createPhonePushWorker(deps: PhonePushDeps, opts: PhoneWorkerOpti
     if (row.kind !== 'bill' && row.kind !== 'party' && !isPriceKind(row.kind)) return null // the phone makes no merges or rules [A]; Price List records since Phase 244
     const enc = await encodeLocal(db, row.kind, row.recId, { offsetMs, appVer: deps.appVer })
     if (!enc) return null
-    const st = (await reqToPromise(db.idb.transaction('sync_record_state', 'readonly').objectStore('sync_record_state').get([enc.kind, enc.recId]))) as { base_version: number } | undefined
+    const st = await db.store.get<{ base_version: number }>('sync_record_state', [enc.kind, enc.recId])
     return {
       row,
       item: { kind: enc.kind, recId: enc.recId, baseVersion: st?.base_version ?? 0, payload: enc.payload, payloadHash: enc.payloadHash, schemaVer: enc.schemaVer, minReaderVer: enc.minReaderVer, appVer: enc.appVer, editedAt: enc.editedAt, deleted: enc.deleted }
@@ -98,18 +99,17 @@ export function createPhonePushWorker(deps: PhonePushDeps, opts: PhoneWorkerOpti
   }
 
   /** The phone lost the conflict: its version must survive as a local revision (the bill is replaced by the winner on the next pull). */
-  async function keepLoserTx(tx: IDBTransaction, p: Prepared): Promise<void> {
+  async function keepLoserTx(tx: StoreTx, p: Prepared): Promise<void> {
     if (p.item.kind !== 'bill') return // a customer has no revision list; the server keeps the loser in its history
-    const head = (await reqToPromise(tx.objectStore('bills').get(p.item.recId))) as StoredBill | undefined
+    const head = await tx.get<StoredBill>('bills', p.item.recId)
     if (!head) return
-    const revs = tx.objectStore('bill_revisions')
-    if ((await reqToPromise(revs.get([head.id, head.revision]))) !== undefined) return // every save writes its revision already
-    const rows = (await reqToPromise(tx.objectStore('bill_rows').index('bill_id_idx').getAll(rowRange(head.id)))) as StoredRow[]
+    if ((await tx.get('bill_revisions', [head.id, head.revision])) !== undefined) return // every save writes its revision already
+    const rows = await tx.query<StoredRow>('bill_rows', 'bill_id_idx', billRowsOf(head.id))
     const rec = billRecordOf(head) as unknown as BillRecord
-    revs.put({ bill_id: head.id, revision: head.revision, saved_at: head.updatedAt, saved_by_branch: head.branchId, snapshot_json: JSON.stringify({ bill: { ...rec, syncState: head.syncState }, rows: rows.map(billRowRecordOf) as unknown as BillRowRecord[] }) } satisfies StoredRevision)
-    const all = (await reqToPromise(revs.getAll(IDBKeyRange.bound([head.id, 0], [head.id, Number.MAX_SAFE_INTEGER])))) as StoredRevision[]
+    await tx.put('bill_revisions', { bill_id: head.id, revision: head.revision, saved_at: head.updatedAt, saved_by_branch: head.branchId, snapshot_json: JSON.stringify({ bill: { ...rec, syncState: head.syncState }, rows: rows.map(billRowRecordOf) as unknown as BillRowRecord[] }) } satisfies StoredRevision)
+    const all = await tx.getAll<StoredRevision>('bill_revisions', billRowsOf(head.id))
     all.sort((x, y) => y.revision - x.revision)
-    for (const old of all.slice(cap)) revs.delete([old.bill_id, old.revision])
+    for (const old of all.slice(cap)) await tx.delete('bill_revisions', [old.bill_id, old.revision])
   }
 
   async function sendBatch(port: PhoneSharedPort, c: { license: string; branchId: string }, batch: Prepared[], r: PushRunResult, tried: Set<string>): Promise<void> {
@@ -132,26 +132,21 @@ export function createPhonePushWorker(deps: PhonePushDeps, opts: PhoneWorkerOpti
       const p = batch[i] as Prepared
       const out = res[i]
       if (!out || out.recId !== p.item.recId || out.kind !== p.item.kind) throw new Error('The server answered a different list than was sent.')
-      db.assertWritable()
-      const tx = db.idb.transaction(['bills', 'bill_rows', 'bill_revisions', 'sync_record_state', 'sync_outbox', 'meta'], 'readwrite')
-      const done = txDone(tx)
-      done.catch(() => undefined)
-      try {
-        if (out.outcome === 'lost') { await keepLoserTx(tx, p); r.lost++ }
-        else if (out.outcome === 'refused') { r.refused = (r.refused ?? 0) + 1; await keepRefusedTx(tx, { kind: p.item.kind, recId: p.item.recId, code: out.code, missing: out.missing, at }) /* never store version 0 as a base; the row is settled below so it stops retrying; Phase 246 keeps ids + missing rights only (never content) so the Price List can say so */ }
+      // One store transaction per record: the state, the loser revision (or refusal) and the outbox settle commit together; a throw leaves the outbox row.
+      const tally = { lost: 0, refused: 0, accepted: 0, noop: 0, won: 0 }
+      await db.store.transaction(['bills', 'bill_rows', 'bill_revisions', 'sync_record_state', 'sync_outbox', 'meta'], 'readwrite', async (tx) => {
+        if (out.outcome === 'lost') { await keepLoserTx(tx, p); tally.lost++ }
+        else if (out.outcome === 'refused') { tally.refused++; await keepRefusedTx(tx, { kind: p.item.kind, recId: p.item.recId, code: out.code, missing: out.missing, at }) /* never store version 0 as a base; the row is settled below so it stops retrying; Phase 246 keeps ids + missing rights only (never content) so the Price List can say so */ }
         else {
-          putStateTx(tx, { kind: p.item.kind, recId: p.item.recId, baseVersion: out.version, baseHash: p.item.payloadHash, serverSeq: out.serverSeq, syncedAt: at })
-          if (out.outcome === 'accepted') r.accepted++
-          else if (out.outcome === 'noop') r.noop++
-          else r.won++
+          await putStateTx(tx, { kind: p.item.kind, recId: p.item.recId, baseVersion: out.version, baseHash: p.item.payloadHash, serverSeq: out.serverSeq, syncedAt: at })
+          if (out.outcome === 'accepted') tally.accepted++
+          else if (out.outcome === 'noop') tally.noop++
+          else tally.won++
         }
         await settleTx(tx, p.row)
-      } catch (e) {
-        try { tx.abort() } catch { /* already finished */ }
-        await done.catch(() => undefined)
-        throw e
-      }
-      await done
+      })
+      // counted only after the transaction committed (a rolled-back record is not "sent")
+      r.lost += tally.lost; r.refused = (r.refused ?? 0) + tally.refused; r.accepted += tally.accepted; r.noop += tally.noop; r.won += tally.won
       r.sent++
     }
   }
@@ -209,10 +204,7 @@ export function createPhonePushWorker(deps: PhonePushDeps, opts: PhoneWorkerOpti
   }
 
   async function settleRow(row: OutboxRow): Promise<void> {
-    db.assertWritable()
-    const tx = db.idb.transaction('sync_outbox', 'readwrite')
-    await settleTx(tx, row)
-    await txDone(tx)
+    await db.store.transaction(['sync_outbox'], 'readwrite', (tx) => settleTx(tx, row))
   }
 
   function runOnce(): Promise<PushRunResult> {

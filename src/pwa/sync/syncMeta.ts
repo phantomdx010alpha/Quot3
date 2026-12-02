@@ -1,5 +1,6 @@
 import { getMetaValue, setMetaValue } from '../data/metaRepo'
-import { putRecord, reqToPromise, type PhoneDb } from '../data/db'
+import type { PhoneDb } from '../data/db'
+import type { StoreTx } from '../data/store'
 
 /**
  * Phase 179 - the small bits of worker state kept in the `meta` store next to the existing `server_seq` and `clock_offset_ms`
@@ -21,18 +22,18 @@ export const SYNC_META = {
 interface MetaRow { key: string; value: unknown }
 
 export async function getRaw<T>(db: PhoneDb, key: string, fallback: T): Promise<T> {
-  const row = (await reqToPromise(db.idb.transaction('meta', 'readonly').objectStore('meta').get(key))) as MetaRow | undefined
+  const row = await db.store.get<MetaRow>('meta', key)
   return row ? (row.value as T) : fallback
 }
-export const setRaw = (db: PhoneDb, key: string, value: unknown): Promise<void> => putRecord(db, 'meta', { key, value } satisfies MetaRow)
-export const setRawTx = (tx: IDBTransaction, key: string, value: unknown): void => { tx.objectStore('meta').put({ key, value } satisfies MetaRow) }
+export const setRaw = (db: PhoneDb, key: string, value: unknown): Promise<void> => db.store.put('meta', { key, value } satisfies MetaRow)
+export const setRawTx = (tx: StoreTx, key: string, value: unknown): Promise<void> => tx.put('meta', { key, value } satisfies MetaRow)
 
 export async function readCursor(db: PhoneDb): Promise<number> {
   const n = await getMetaValue(db, 'server_seq')
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0
 }
 export const writeCursor = (db: PhoneDb, seq: number): Promise<void> => setMetaValue(db, 'server_seq', Math.max(0, Math.trunc(seq)))
-export const setCursorTx = (tx: IDBTransaction, seq: number): void => setRawTx(tx, 'server_seq', Math.max(0, Math.trunc(seq)))
+export const setCursorTx = (tx: StoreTx, seq: number): Promise<void> => setRawTx(tx, 'server_seq', Math.max(0, Math.trunc(seq)))
 
 export const isFirstSyncDone = async (db: PhoneDb): Promise<boolean> => (await getRaw<string | null>(db, SYNC_META.compareDone, null)) !== null
 export const readFloorSeq = async (db: PhoneDb): Promise<number> => {
@@ -45,13 +46,10 @@ export interface PullFail { attempts: number; held: boolean; error: string; payl
 const failKey = (kind: string, recId: string): string => `${SYNC_META.pullFail}${kind}.${recId}`
 export const putPullFail = (db: PhoneDb, kind: string, recId: string, f: PullFail): Promise<void> => setRaw(db, failKey(kind, recId), f)
 export async function removePullFail(db: PhoneDb, kind: string, recId: string): Promise<void> {
-  db.assertWritable()
-  const tx = db.idb.transaction('meta', 'readwrite')
-  tx.objectStore('meta').delete(failKey(kind, recId))
-  await new Promise<void>((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error) })
+  await db.store.delete('meta', failKey(kind, recId)) // the store asserts writability
 }
 export async function listPullFails(db: PhoneDb): Promise<{ kind: string; recId: string; fail: PullFail }[]> {
-  const rows = (await reqToPromise(db.idb.transaction('meta', 'readonly').objectStore('meta').getAll(IDBKeyRange.bound(SYNC_META.pullFail, `${SYNC_META.pullFail}￿`)))) as MetaRow[]
+  const rows = await db.store.getAll<MetaRow>('meta', { lower: SYNC_META.pullFail, upper: `${SYNC_META.pullFail}\uffff` })
   const out: { kind: string; recId: string; fail: PullFail }[] = []
   for (const r of rows) {
     const rest = r.key.slice(SYNC_META.pullFail.length)

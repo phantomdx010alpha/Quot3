@@ -11,7 +11,8 @@
 import { partyRecordId } from '../../shared/customers/duplicates'
 import { normalizePartyName, type PartyLite } from '../../shared/party/partyLite'
 import type { PartySnapshot } from '../../shared/types'
-import { reqToPromise, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
+import type { StoreTx } from './store'
 import { listBillHeads, saveBill, type BillsOptions, type SaveBillInput, type SaveBillResult } from './billsRepo'
 import { getMetaValue } from './metaRepo'
 import { canDo } from '../../shared/seatRights'
@@ -53,8 +54,8 @@ export interface PartiesOptions {
   newId?: () => string
   /** Overrides the organisation id read from meta (tests / callers that already have it). */
   orgId?: string | null
-  /** Called synchronously inside the transaction (it may `put` into other stores of `tx`). A throw aborts the whole change. */
-  inTx?: (tx: IDBTransaction, info: PartyChangeInfo) => void
+  /** Called inside the transaction and awaited (Phase 301; it may `put` into other stores of `tx`). A throw aborts the whole change. */
+  inTx?: (tx: StoreTx, info: PartyChangeInfo) => Promise<void> | void
 }
 
 const defaultNewId = (): string => globalThis.crypto.randomUUID()
@@ -72,14 +73,13 @@ export function newPartyIdFor(nameNorm: string, orgId: string | null | undefined
  * Returns the customer id, or `null` when the snapshot has no name (nothing to link; the editor refuses a nameless bill anyway).
  */
 export async function resolvePartyInTx(
-  tx: IDBTransaction, party: PartySnapshot, at: string, o: { orgId: string | null; newId?: () => string; inTx?: PartiesOptions['inTx'] }
+  tx: StoreTx, party: PartySnapshot, at: string, o: { orgId: string | null; newId?: () => string; inTx?: PartiesOptions['inTx'] }
 ): Promise<string | null> {
   const norm = normalizePartyName(party.name)
   if (norm === '') return null
-  const store = tx.objectStore('parties')
   const typed = { phone: blank(party.phone), address: blank(party.address), transport: blank(party.transport) }
 
-  const same = ((await reqToPromise(store.index('name_norm').getAll(norm))) as StoredParty[]).sort((a, b) =>
+  const same = (await tx.query<StoredParty>('parties', 'name_norm', norm)).sort((a, b) =>
     a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1
   )
   const found = same.find(isLive)
@@ -89,14 +89,14 @@ export async function resolvePartyInTx(
     const address = typed.address ?? found.address
     const transport = typed.transport ?? found.transport
     if (phone !== found.phone || address !== found.address || transport !== found.transport) {
-      store.put({ ...found, phone, address, transport, updatedAt: at })
-      o.inTx?.(tx, { partyId: found.id, op: 'update' })
+      await tx.put('parties', { ...found, phone, address, transport, updatedAt: at })
+      await o.inTx?.(tx, { partyId: found.id, op: 'update' })
     }
     return found.id
   }
 
   const id = newPartyIdFor(norm, o.orgId, o.newId)
-  const old = (await reqToPromise(store.get(id))) as StoredParty | undefined
+  const old = await tx.get<StoredParty>('parties', id)
   if (old) {
     // Same deterministic id was deleted / merged earlier: the same customer comes back (never a second record for one name).
     const back: PartyRecord = {
@@ -104,16 +104,16 @@ export async function resolvePartyInTx(
       phone: typed.phone ?? old.phone, address: typed.address ?? old.address, transport: typed.transport ?? old.transport,
       createdAt: old.createdAt, updatedAt: at, deletedAt: null, mergedInto: null
     }
-    store.put(toStored(back))
-    o.inTx?.(tx, { partyId: id, op: 'revive' })
+    await tx.put('parties', toStored(back))
+    await o.inTx?.(tx, { partyId: id, op: 'revive' })
     return id
   }
   const made: PartyRecord = {
     id, name: party.name.trim(), nameNorm: norm, phone: typed.phone, address: typed.address, transport: typed.transport,
     createdAt: at, updatedAt: at, deletedAt: null, mergedInto: null
   }
-  store.put(toStored(made))
-  o.inTx?.(tx, { partyId: id, op: 'create' })
+  await tx.put('parties', toStored(made))
+  await o.inTx?.(tx, { partyId: id, op: 'create' })
   return id
 }
 
@@ -132,7 +132,7 @@ export async function saveBillWithParty(
   if (!canDo(getSeatRightsSnapshot().flags, 'editCustomers')) {
     return saveBill(db, input, {
       ...billOpts,
-      resolveParty: async (tx) => ((await reqToPromise(tx.objectStore('bills').get(input.bill.id))) as { partyId?: string | null; party_id?: string | null } | undefined)?.partyId ?? null
+      resolveParty: async (tx) => (await tx.get<{ partyId?: string | null; party_id?: string | null }>('bills', input.bill.id))?.partyId ?? null
     })
   }
   return saveBill(db, input, {
@@ -142,15 +142,13 @@ export async function saveBillWithParty(
 }
 
 export async function getParty(db: PhoneDb, id: string): Promise<PartyRecord | undefined> {
-  const tx = db.idb.transaction('parties', 'readonly')
-  const r = (await reqToPromise(tx.objectStore('parties').get(id))) as StoredParty | undefined
+  const r = await db.store.get<StoredParty>('parties', id)
   return r ? fromStored(r) : undefined
 }
 
 /** Every live customer (not deleted, not merged away), `name_norm` then id. */
 export async function listPartyRecords(db: PhoneDb): Promise<PartyRecord[]> {
-  const tx = db.idb.transaction('parties', 'readonly')
-  const all = (await reqToPromise(tx.objectStore('parties').getAll())) as StoredParty[]
+  const all = await db.store.getAll<StoredParty>('parties')
   return all.map(fromStored).filter(isLive).sort(byNormThenId)
 }
 

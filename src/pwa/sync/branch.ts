@@ -1,7 +1,6 @@
 import { SERVER_PREFIX_RE, checkPrefixForServer, validateBranchName, validateEmail, validateLicenseKey, validateSeatPassword, validateSupabaseUrl, validateAnonKey } from '../../shared/sync/license'
 import { branchNameKey } from '../../shared/sync/sharedUi'
 import type { PhoneDb } from '../data/db'
-import { txDone } from '../data/db'
 import { getMeta, getMetaValue } from '../data/metaRepo'
 import { PhoneSyncError, toSyncFailure } from './errors'
 import { refreshClockOffset } from './clock'
@@ -143,11 +142,7 @@ export async function linkPhoneToOrganisation(db: PhoneDb, port: PhoneSyncPort, 
 
 /** Writes several meta keys in ONE transaction so org, branch and prefix always change together. */
 async function putMetaTogether(db: PhoneDb, values: Record<string, unknown>): Promise<void> {
-  db.assertWritable()
-  const tx = db.idb.transaction('meta', 'readwrite')
-  const store = tx.objectStore('meta')
-  for (const [key, value] of Object.entries(values)) store.put({ key, value })
-  await txDone(tx)
+  await db.store.putMany('meta', Object.entries(values).map(([key, value]) => ({ key, value }))) // one batch = one transaction; the store asserts writability
 }
 
 export interface BranchLink {

@@ -16,6 +16,6 @@
     "baseUrl": ".",
     "paths": { "@pwa/*": ["src/pwa/*"], "@shared/*": ["src/shared/*"] }
   },
-  "include": ["src/pwa/**/*", "src/shared/**/*", "vite.pwa.config.ts"],
+  "include": ["src/pwa/**/*", "src/shared/**/*", "vite.pwa.config.ts", "vite.pwa.rules.ts", "capacitor.config.ts"],
   "exclude": ["src/shared/**/__tests__/**"]
 }

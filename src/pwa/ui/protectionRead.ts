@@ -4,7 +4,8 @@ import { countRecords, type PhoneDb } from '../data/db'
 import { getMeta } from '../data/metaRepo'
 import { checkDataCleared, type ClearedVerdict, type MarkerStore } from '../platform/clearedData'
 import { protectionState, type MarkerCount, type ProtectionState } from '../platform/protectionState'
-import { readStorageHealth, type StorageEnv, type StorageHealth } from '../platform/storage'
+import { isNativeApp } from '../native/platform'
+import { readStorageHealthFor, type StorageEnv, type StorageHealth } from '../platform/storage'
 import { listFailed, listPending } from '../sync/outbox'
 import { getRaw, setRaw } from '../sync/syncMeta'
 
@@ -68,7 +69,7 @@ export interface ReadProtectionOptions {
 }
 
 export async function readProtection(db: PhoneDb, o: ReadProtectionOptions): Promise<{ state: ProtectionState; health: StorageHealth; linked: boolean }> {
-  const health = await readStorageHealth(o.env)
+  const health = await readStorageHealthFor(o.env, db, isNativeApp())
   const [meta, pending] = await Promise.all([getMeta(db), unsentBills(db).catch(() => 0)])
   let pushOkAt: string | null = null
   let pullOkAt: string | null = null

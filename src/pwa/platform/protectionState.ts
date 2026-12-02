@@ -55,12 +55,19 @@ export const PERSIST_BANNER_TEXT = 'Your phone may delete this data. Install the
 export const INSTALL_STEPS_TEXT = 'To install: open the browser menu and tap Install app (or Add to Home screen).'
 export const KEEP_MY_DATA_LABEL = 'Ask the browser to keep my data'
 
+/** Phase 307 (M26): the app's own plain words. The data sits inside the app on the phone, and it is NOT encrypted at rest. No "cannot be lost" promise. */
+export const APP_STORAGE_WORDS = 'Your bills are kept inside this app on the phone. Uninstalling the app or clearing its data erases them. Sync, or export a backup, to keep a copy elsewhere.'
+export const APP_KEPT_LABEL = 'Where your data is kept'
+export const APP_KEPT_VALUE = 'Inside this app'
+export const APP_SIZE_LABEL = 'Database size'
+
 export type ProtectionActionId = 'keep' | 'install'
 export interface PersistBanner { text: string; actions: ProtectionActionId[]; steps: string | null }
 
 /** The calm banner. [A] Shown only when the browser ANSWERED "not kept" (`persisted === 'no'`): when the answer is unknown (the API is missing or
  *  the call failed) there is nothing the person could tap, so no banner (Settings still says "unknown"). The contract line said `!== 'yes'`; see the phase log. */
-export function persistBanner(s: ProtectionState, o: { persistApi: boolean; canInstall: boolean }): PersistBanner | null {
+export function persistBanner(s: ProtectionState, o: { persistApi: boolean; canInstall: boolean; native?: boolean }): PersistBanner | null {
+  if (o.native) return null // Phase 307: the app has no browser to ask and no install step; the unsynced-bills line below still applies
   if (s.persisted !== 'no') return null
   const actions: ProtectionActionId[] = []
   if (o.persistApi) actions.push('keep')

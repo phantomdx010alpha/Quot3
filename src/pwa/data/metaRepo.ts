@@ -1,4 +1,4 @@
-import { getAllRecords, getRecord, putRecord, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
 
 /** Phone `meta` store: one row per key, `{ key, value }`. Counters are plain integers (never money). */
 export interface Meta {
@@ -43,17 +43,17 @@ interface MetaRow {
 }
 
 export async function getMetaValue<K extends MetaKey>(db: PhoneDb, key: K): Promise<Meta[K]> {
-  const row = await getRecord<MetaRow>(db, 'meta', key)
+  const row = await db.store.get<MetaRow>('meta', key)
   return row ? (row.value as Meta[K]) : META_DEFAULTS[key]
 }
 
 export async function setMetaValue<K extends MetaKey>(db: PhoneDb, key: K, value: Meta[K]): Promise<void> {
-  await putRecord(db, 'meta', { key, value } satisfies MetaRow)
+  await db.store.put('meta', { key, value } satisfies MetaRow)
 }
 
 /** All meta values, with defaults for keys never written. Unknown stored keys are ignored. */
 export async function getMeta(db: PhoneDb): Promise<Meta> {
-  const rows = await getAllRecords<MetaRow>(db, 'meta')
+  const rows = await db.store.getAll<MetaRow>('meta')
   const out: Record<string, unknown> = { ...META_DEFAULTS }
   for (const r of rows) if (r.key in META_DEFAULTS) out[r.key] = r.value
   return out as unknown as Meta
@@ -61,7 +61,7 @@ export async function getMeta(db: PhoneDb): Promise<Meta> {
 
 /** Writes `created_at` once, the first time the app opens a fresh database. Safe to call on every start. */
 export async function ensureMeta(db: PhoneDb, now: Date): Promise<Meta> {
-  const existing = await getRecord<MetaRow>(db, 'meta', 'created_at')
+  const existing = await db.store.get<MetaRow>('meta', 'created_at')
   if (!existing && db.canWrite()) {
     await setMetaValue(db, 'created_at', now.toISOString())
     await setMetaValue(db, 'schema_version', META_DEFAULTS.schema_version)

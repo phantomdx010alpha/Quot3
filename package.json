@@ -1,6 +1,6 @@
 {
   "name": "quot3",
-  "version": "0.1.65",
+  "version": "0.1.68",
   "private": true,
   "productName": "Quot3",
   "author": "Quot3",
@@ -21,6 +21,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.integration.json && tsc --noEmit -p tsconfig.e2e.json && tsc --noEmit -p tsconfig.pwa.json",
     "dev:pwa": "vite --config vite.pwa.config.ts",
     "build:pwa": "vite build --config vite.pwa.config.ts",
+    "build:app": "vite build --config vite.pwa.config.ts --mode app",
     "test": "vitest run",
     "perf:acceptance": "vitest run --config vitest.perf.config.ts",
     "test:e2e": "electron-vite build && playwright test",
@@ -29,6 +30,7 @@
     "postinstall": "node scripts/postinstall.mjs"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.6.2",
     "@electron/rebuild": "4.2.1",
     "@playwright/test": "1.63.0",
     "@types/better-sqlite3": "9.6.0",
@@ -51,6 +53,16 @@
     "vitest": "5.0.3"
   },
   "dependencies": {
+    "@aparajita/capacitor-secure-storage": "8.0.1",
+    "@capacitor-community/sqlite": "8.1.1",
+    "@capacitor/android": "8.6.2",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/clipboard": "8.0.1",
+    "@capacitor/core": "8.6.2",
+    "@capacitor/filesystem": "8.1.5",
+    "@capacitor/share": "8.0.3",
+    "@capgo/capacitor-updater": "8.54.2",
     "@huggingface/transformers": "4.3.2",
     "@phosphor-icons/react": "2.1.10",
     "@supabase/supabase-js": "2.117.2",

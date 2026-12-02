@@ -1,5 +1,7 @@
 import type { PhoneDb } from '../data/db'
 import { getSetting, setSetting, resetSetting, SECRET_SETTING_PREFIX } from '../data/settingsRepo'
+import { isNativeApp } from '../native/platform'
+import { appKeyProvider, browserKeyProvider, VaultKeyUnavailable, VAULT_KEY_SETTING as KEY_SETTING, type VaultKeyProvider } from './vaultKeys'
 import { toSyncFailure, isTransientKind } from './errors'
 import type { PhoneSession, PhoneSyncPort, SyncFailure } from './transport'
 
@@ -10,12 +12,15 @@ import type { PhoneSession, PhoneSyncPort, SyncFailure } from './transport'
  * and the current session tokens. The seat PASSWORD is never stored: the refresh token keeps the phone signed in, and when it no longer works
  * the person types the password again.
  *
- * How it is protected: AES-GCM with a NON-EXTRACTABLE key made by the browser (`crypto.subtle`) and kept in IndexedDB (`secret.syncVaultKey`).
- * Page code can use the key but cannot read its bytes. HONEST LIMIT: this is not the desktop's operating-system secret store. Anyone who
+ * How it is protected: AES-GCM. BROWSER: a NON-EXTRACTABLE key made by the browser (`crypto.subtle`) and kept in IndexedDB (`secret.syncVaultKey`);
+ * page code can use the key but cannot read its bytes. APP (Phase 307, M26): a random 32-byte key kept in Android Keystore through the secure-storage
+ * plugin and imported as a non-extractable key on every start (`vaultKeys.ts`). The encrypted blob stays in `settings` in both. A blob written by one
+ * provider is NOT readable by the other (different devices): it is dropped and the person signs in again.
+ * HONEST LIMIT: this is not the desktop's operating-system secret store, and the app's database itself is NOT encrypted at rest. Anyone who
  * can run code on this origin, or who unlocks the phone and opens the app with no app lock, can use the key. It stops casual reading of a copied
  * database, not a determined attacker with the unlocked phone. `secret.*` settings are never part of a backup file (Phase 175).
  */
-export const VAULT_KEY_SETTING = `${SECRET_SETTING_PREFIX}syncVaultKey`
+export const VAULT_KEY_SETTING = KEY_SETTING
 export const VAULT_BLOB_SETTING = `${SECRET_SETTING_PREFIX}syncVault`
 
 export interface VaultData {
@@ -32,6 +37,8 @@ interface Blob {
   v: 1
   iv: string
   ct: string
+  /** Phase 307: which key provider wrote it. Absent = the browser provider (every older blob). */
+  p?: 'app'
 }
 
 const b64 = (u: Uint8Array): string => {
@@ -63,20 +70,25 @@ export interface SessionVault {
   forget(): Promise<void>
 }
 
-export function createSessionVault(db: PhoneDb, crypt: Crypto = globalThis.crypto): SessionVault {
+export function createSessionVault(db: PhoneDb, crypt: Crypto = globalThis.crypto, keys?: VaultKeyProvider): SessionVault {
   const subtle = crypt?.subtle
+  const provider: VaultKeyProvider =
+    keys ?? (isNativeApp() ? appKeyProvider(() => import('../native/keystore').then((m) => m.createCapacitorKeystore()), subtle, (n) => crypt.getRandomValues(n)) : browserKeyProvider(db, subtle))
   async function key(create: boolean): Promise<CryptoKey | null> {
-    if (!subtle) throw new VaultError('unavailable', 'This browser cannot protect the login (no Web Crypto). Use https and a current Chrome.')
-    const stored = await getSetting<CryptoKey | null>(db, VAULT_KEY_SETTING, null)
-    if (stored) return stored
-    if (!create) return null
-    const k = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
-    await setSetting(db, VAULT_KEY_SETTING, k)
-    return k
+    try {
+      return await provider.get(create)
+    } catch (e) {
+      if (e instanceof VaultKeyUnavailable) throw new VaultError('unavailable', e.message)
+      throw e
+    }
   }
   async function load(): Promise<VaultData | null> {
     const blob = await getSetting<Blob | null>(db, VAULT_BLOB_SETTING, null)
     if (!blob) return null
+    if ((blob.p ?? 'browser') !== provider.kind) {
+      await resetSetting(db, VAULT_BLOB_SETTING) // written by the other provider (another device): cannot be read here, sign in again
+      return null
+    }
     try {
       const k = await key(false)
       if (!k) throw new Error('no key')
@@ -92,7 +104,7 @@ export function createSessionVault(db: PhoneDb, crypt: Crypto = globalThis.crypt
     const k = (await key(true))!
     const iv = crypt.getRandomValues(new Uint8Array(12))
     const ct = await subtle!.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(JSON.stringify(d)))
-    await setSetting(db, VAULT_BLOB_SETTING, { v: 1, iv: b64(iv), ct: b64(new Uint8Array(ct)) } satisfies Blob)
+    await setSetting(db, VAULT_BLOB_SETTING, { v: 1, iv: b64(iv), ct: b64(new Uint8Array(ct)), ...(provider.kind === 'app' ? { p: 'app' as const } : {}) } satisfies Blob)
   }
   return {
     load,
@@ -103,7 +115,7 @@ export function createSessionVault(db: PhoneDb, crypt: Crypto = globalThis.crypt
     },
     async forget() {
       await resetSetting(db, VAULT_BLOB_SETTING)
-      await resetSetting(db, VAULT_KEY_SETTING)
+      await provider.forget()
     }
   }
 }

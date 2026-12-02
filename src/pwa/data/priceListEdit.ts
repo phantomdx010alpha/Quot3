@@ -10,7 +10,7 @@ import { NAME_COLUMN_KEY, PRICELIST_LIMITS, type PriceCategory, type PriceTab } 
 import type { PermFlag, PermFlags } from '../../shared/pricelist/perms'
 import { fromPlain, plain } from '../../shared/richtext/runs'
 import type { Runs } from '../../shared/types'
-import { getRecord, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
 import { getMetaValue } from './metaRepo'
 import { getPriceRow, getPriceTab, listCategories, listRows, listTabs, listTiers, savePriceRecord, softDeletePrice, type PriceCategoryRec, type PriceRowRec, type PriceStamp, type PriceTabRec } from './priceListRepo'
 import { guardChange, readCachedPerms } from './priceRights'
@@ -152,7 +152,7 @@ export async function addCategoryRec(ctx: EditCtx, rawName: string): Promise<Edi
 export async function renameCategoryRec(ctx: EditCtx, id: string, rawName: string): Promise<EditResult> {
   const b = await begin(ctx)
   if (isFail(b)) return b
-  const old = await getRecord<PriceCategoryRec>(ctx.db, 'price_categories', id)
+  const old = await ctx.db.store.get<PriceCategoryRec>('price_categories', id)
   if (!old || old.deletedAt !== null) return fail('missing', 'That category is no longer in the Price List.')
   const res = renameCategory((await listCategories(ctx.db)).map(catView), id, rawName)
   if (!res.ok) return nameFail(res)
@@ -168,7 +168,7 @@ export async function renameCategoryRec(ctx: EditCtx, id: string, rawName: strin
 export async function addTabRec(ctx: EditCtx, categoryId: string, rawName: string): Promise<EditResult> {
   const b = await begin(ctx)
   if (isFail(b)) return b
-  const cat = await getRecord<PriceCategoryRec>(ctx.db, 'price_categories', categoryId)
+  const cat = await ctx.db.store.get<PriceCategoryRec>('price_categories', categoryId)
   if (!cat || cat.deletedAt !== null) return fail('missing', 'That category is no longer in the Price List.')
   const sibs = (await listTabs(ctx.db, categoryId)).map(tabView)
   const columns = defaultColumnSet((await listTiers(ctx.db)).map((t) => ({ key: t.key, label: t.label })))
@@ -204,7 +204,7 @@ export async function renameTabRec(ctx: EditCtx, id: string, rawName: string): P
 export async function deletePriceRec(ctx: EditCtx, kind: Exclude<PriceKind, 'price_tier'>, id: string): Promise<EditResult> {
   const b = await begin(ctx)
   if (isFail(b)) return b
-  const old = kind === 'price_row' ? await getPriceRow(ctx.db, id) : kind === 'price_tab' ? await getPriceTab(ctx.db, id) : await getRecord<PriceCategoryRec>(ctx.db, 'price_categories', id)
+  const old = kind === 'price_row' ? await getPriceRow(ctx.db, id) : kind === 'price_tab' ? await getPriceTab(ctx.db, id) : await ctx.db.store.get<PriceCategoryRec>('price_categories', id)
   if (!old || (old as { deletedAt: string | null }).deletedAt !== null) return fail('missing', 'That is no longer in the Price List.')
   const g = guardChange(ctx.flags, kind, old, old, true)
   if (!g.ok) return fail('not_allowed', g.text, g.missing)

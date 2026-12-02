@@ -1,3 +1,5 @@
+import { isNativeApp } from '../native/platform'
+
 /** Phase 186 - the Android "install app" prompt. Chrome fires `beforeinstallprompt` once; we keep the event and offer an Install button
  *  (Settings and one dismissible banner). Whether Chrome offers it on the owner's phone is a Standing gap. */
 export interface BeforeInstallPromptLike {
@@ -67,6 +69,7 @@ export function createInstallController(env: InstallEnv): InstallController {
 
 export function browserInstallEnv(): InstallEnv | null {
   if (typeof window === 'undefined') return null
+  if (isNativeApp()) return null // Phase 308: the app is already installed; there is nothing to offer
   return {
     addEventListener: (t, f) => window.addEventListener(t, f),
     removeEventListener: (t, f) => window.removeEventListener(t, f),

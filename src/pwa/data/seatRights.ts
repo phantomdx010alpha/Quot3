@@ -5,7 +5,7 @@
 import {
   canDo, effectiveRights, normalizeSeatFlags, seatNeedsWord, type SeatFlag, type SeatFlags, type SeatRightsSource, type ServerKnowsRights
 } from '../../shared/seatRights'
-import { getRecord, putRecord, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
 
 export const SEAT_RIGHTS_CACHE_KEY = 'seatrights.cache'
 export const SEAT_RIGHTS_STATUS_KEY = 'seatrights.status'
@@ -21,11 +21,11 @@ export function parseCachedSeatRights(raw: unknown): CachedSeatRights | null {
   return { seatNo: raw.seatNo, flags: normalizeSeatFlags(raw.flags), configured: raw.configured === true, at: typeof raw.at === 'string' ? raw.at.slice(0, 40) : '' }
 }
 export async function readCachedSeatRights(db: PhoneDb): Promise<CachedSeatRights | null> {
-  return parseCachedSeatRights((await getRecord<MetaRow>(db, 'meta', SEAT_RIGHTS_CACHE_KEY))?.value)
+  return parseCachedSeatRights((await db.store.get<MetaRow>('meta', SEAT_RIGHTS_CACHE_KEY))?.value)
 }
 export async function writeCachedSeatRights(db: PhoneDb, answer: { seatNo: number; flags: unknown; configured: boolean }, at: string): Promise<void> {
   if (!db.canWrite()) return
-  await putRecord(db, 'meta', { key: SEAT_RIGHTS_CACHE_KEY, value: { seatNo: answer.seatNo, flags: normalizeSeatFlags(answer.flags), configured: answer.configured === true, at } satisfies CachedSeatRights } satisfies MetaRow)
+  await db.store.put('meta', { key: SEAT_RIGHTS_CACHE_KEY, value: { seatNo: answer.seatNo, flags: normalizeSeatFlags(answer.flags), configured: answer.configured === true, at } satisfies CachedSeatRights } satisfies MetaRow)
 }
 
 export interface RightsStatus { serverKnows: ServerKnowsRights; at: string; error: string }
@@ -35,11 +35,11 @@ export function parseRightsStatus(raw: unknown): RightsStatus {
   return { serverKnows: k === 'yes' || k === 'no' ? k : 'unknown', at: typeof raw.at === 'string' ? raw.at.slice(0, 40) : '', error: typeof raw.error === 'string' ? raw.error.slice(0, 300) : '' }
 }
 export async function readRightsStatus(db: PhoneDb): Promise<RightsStatus> {
-  return parseRightsStatus((await getRecord<MetaRow>(db, 'meta', SEAT_RIGHTS_STATUS_KEY))?.value)
+  return parseRightsStatus((await db.store.get<MetaRow>('meta', SEAT_RIGHTS_STATUS_KEY))?.value)
 }
 export async function writeRightsStatus(db: PhoneDb, s: RightsStatus): Promise<void> {
   if (!db.canWrite()) return
-  await putRecord(db, 'meta', { key: SEAT_RIGHTS_STATUS_KEY, value: { serverKnows: s.serverKnows, at: s.at, error: s.error.slice(0, 300) } satisfies RightsStatus } satisfies MetaRow)
+  await db.store.put('meta', { key: SEAT_RIGHTS_STATUS_KEY, value: { serverKnows: s.serverKnows, at: s.at, error: s.error.slice(0, 300) } satisfies RightsStatus } satisfies MetaRow)
 }
 
 export interface SeatRightsSnapshot { flags: SeatFlags; source: SeatRightsSource; checkedAt: string | null }

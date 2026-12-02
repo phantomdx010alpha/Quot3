@@ -5,7 +5,7 @@ import { createEmptyBill, serializeBill } from '../../shared/billModel'
 import { row } from '../../shared/__fixtures__/bills'
 import { encodeRecord } from '../../shared/sync/codecV2'
 import { InMemorySharedServer, InMemorySharedTransport, SharedTransportError } from '../../main/sync/sharedTransport'
-import { openPhoneDb, putRecord, reqToPromise, txDone, type PhoneDb } from '../data/db'
+import { openPhoneDb, putRecord, type PhoneDb } from '../data/db'
 import { deleteBills, getBill, listBillHeads, listRevisions, restoreBills, saveBill, type SaveBillInput } from '../data/billsRepo'
 import { getMetaValue } from '../data/metaRepo'
 import { listPartyRecords, saveBillWithParty } from '../data/partiesRepo'
@@ -296,9 +296,7 @@ describe('aside (a newer app wrote it)', () => {
     const ser = serializeBill({ ...b0, id: uuid(), poSeq: 1, poNumber: 'PC-1', party: { name: 'Odd Party', phone: '', address: '', transport: '' }, rows: [row('odd', '1', '5')] })
     const enc = encodeRecord({ kind: 'bill', recId: id, data: { bill: ser.bill, rows: ser.rows }, deleted: false, editedAt: at, appVer: 'future', minReaderVer: 2 })
     const raw = { kind: 'bill', recId: id, version: 1, serverSeq: 1, payload: enc.payload, schemaVer: enc.schemaVer, minReaderVer: 2, appVer: 'future', editedAt: at, deleted: false }
-    const tx = a.db.idb.transaction(['sync_aside'], 'readwrite')
-    await putAsideTx(tx, { kind: 'bill', recId: id, version: 1, minReaderVer: 2, payloadJson: asideEnvelopeJson(raw), seenAt: at })
-    await txDone(tx)
+    await a.db.store.transaction(['sync_aside'], 'readwrite', (tx) => putAsideTx(tx, { kind: 'bill', recId: id, version: 1, minReaderVer: 2, payloadJson: asideEnvelopeJson(raw), seenAt: at }))
     const r = await a.engine.retryAside(2)
     expect(r.failed).toBe(1)
     expect(r.applied).toBe(0)
@@ -413,13 +411,9 @@ describe('outbox rules', () => {
     const rows = (await listPending(a.db)).filter((r) => r.kind === 'bill')
     expect(rows.length).toBe(1)
     expect(rows[0]!.n).toBe(2)
-    let tx = a.db.idb.transaction('sync_outbox', 'readwrite')
-    await settleTx(tx, { id: rows[0]!.id, n: 1 })
-    await txDone(tx)
+    await a.db.store.transaction(['sync_outbox'], 'readwrite', (tx) => settleTx(tx, { id: rows[0]!.id, n: 1 }))
     expect((await listPending(a.db)).filter((r) => r.kind === 'bill').length).toBe(1)
-    tx = a.db.idb.transaction('sync_outbox', 'readwrite')
-    await settleTx(tx, { id: rows[0]!.id, n: 2 })
-    await txDone(tx)
+    await a.db.store.transaction(['sync_outbox'], 'readwrite', (tx) => settleTx(tx, { id: rows[0]!.id, n: 2 }))
     expect((await listPending(a.db)).filter((r) => r.kind === 'bill').length).toBe(0)
   })
 

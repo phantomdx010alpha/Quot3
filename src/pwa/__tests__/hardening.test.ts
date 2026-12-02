@@ -43,12 +43,12 @@ beforeAll(async () => {
   db = await openPhoneDb({ factory: new IDBFactory(), writer: { held: true } })
   await setMetaValue(db, 'branch_id', 'branch-phone'); await setMetaValue(db, 'po_prefix', 'PH-'); await setMetaValue(db, 'org_id', 'org-1')
   await timed('seed customers', async () => {
-    const tx = db.idb.transaction('parties', 'readwrite'); const st = tx.objectStore('parties')
+    const seed: unknown[] = []
     for (let i = 0; i < CUSTOMERS; i++) {
       const nameNorm = normalizePartyName(pname(i))
-      st.put({ id: pid(i), name: pname(i), nameNorm, name_norm: nameNorm, phone: i % 3 === 0 ? `98${String(10000000 + i).slice(-8)}` : null, address: null, transport: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null, mergedInto: null })
+      seed.push({ id: pid(i), name: pname(i), nameNorm, name_norm: nameNorm, phone: i % 3 === 0 ? `98${String(10000000 + i).slice(-8)}` : null, address: null, transport: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', deletedAt: null, mergedInto: null })
     }
-    await new Promise<void>((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error) })
+    await db.store.putMany('parties', seed)
   })
   await timed('seed bills', async () => {
     for (let i = 0; i < BILLS; i++) {

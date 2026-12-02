@@ -1,4 +1,4 @@
-import { reqToPromise, type PhoneDb } from './db'
+import type { PhoneDb } from './db'
 import type { StoredBill, StoredRow } from './billsRepo'
 import { listBillHeads, type BillHead } from './billsRepo'
 import type { SearchCandidate } from '../../shared/history/historySearch'
@@ -14,8 +14,7 @@ export function headToListItem(h: BillHead): Omit<SearchCandidate, 'itemText'> {
 export async function listSearchCandidates(db: PhoneDb, o: { trashed?: boolean } = {}): Promise<SearchCandidate[]> {
   const heads = await listBillHeads(db, o)
   if (heads.length === 0) return []
-  const tx = db.idb.transaction(['bills', 'bill_rows'], 'readonly')
-  const rows = (await reqToPromise(tx.objectStore('bill_rows').getAll())) as StoredRow[]
+  const rows = await db.store.getAll<StoredRow>('bill_rows')
   const byBill = new Map<string, string[]>()
   for (const r of rows) {
     const t = r.namePlain
@@ -29,7 +28,7 @@ export async function listSearchCandidates(db: PhoneDb, o: { trashed?: boolean }
 
 /** How many trashed bills exist (for the Recently deleted entry button). */
 export async function countTrashed(db: PhoneDb): Promise<number> {
-  const all = (await reqToPromise(db.idb.transaction('bills', 'readonly').objectStore('bills').getAll())) as StoredBill[]
+  const all = await db.store.getAll<StoredBill>('bills')
   let n = 0
   for (const b of all) if (b.deletedAt !== null) n++
   return n

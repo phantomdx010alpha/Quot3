@@ -12,7 +12,37 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  # Phase 309 (M26): job 1 creates the release (so the exe and the Android files never race to create it); job 2 is the unchanged exe build;
+  # job 3 builds the signed APK + web bundle in parallel with job 2. If the Android job is red the exe job is unaffected.
+  release-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches package.json version
+        shell: bash
+        run: |
+          PKG="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$PKG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $PKG"
+            exit 1
+          fi
+
+      # electron-builder uploads the installer and its blockmap in parallel and both try to create the release; one fails with
+      # 422 already_exists and the release ends up missing files. Creating the release first avoids that race.
+      - name: Create the GitHub release first
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 0.1.5: the notes start with `schema: N` (N = number of migration files = the database format this release writes). The app's
+        # "Choose app version" reads that line so it never offers a version that would leave the owner's bills read-only.
+        run: |
+          SCHEMA=$(ls src/main/db/migrations/*.sql | wc -l | tr -d ' ')
+          if [ "$SCHEMA" -lt 1 ]; then echo "No migration files found"; exit 1; fi
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#v}" --notes "schema: ${SCHEMA}" --generate-notes
+
+  desktop:
+    needs: release-notes
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,19 +78,122 @@ jobs:
         shell: bash
         run: node --experimental-strip-types tools/fetch-ai-model.mjs --skip-if-unpinned
 
-      # electron-builder uploads the installer and its blockmap in parallel and both try to create the release; one fails with
-      # 422 already_exists and the release ends up missing files. Creating the release first avoids that race.
-      - name: Create the GitHub release first
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # 0.1.5: the notes start with `schema: N` (N = number of migration files = the database format this release writes). The app's
-        # "Choose app version" reads that line so it never offers a version that would leave the owner's bills read-only.
-        run: |
-          SCHEMA=$(ls src/main/db/migrations/*.sql | wc -l | tr -d ' ')
-          if [ "$SCHEMA" -lt 1 ]; then echo "No migration files found"; exit 1; fi
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#v}" --notes "schema: ${SCHEMA}" --generate-notes
-
       - run: npm run release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Phase 309 (M26-9): the Android app. Runs in PARALLEL with `desktop` (both only need the release to exist). If this job is red the exe is
+  # still published by `desktop`; fix and re-run this job, or ship the next higher version. Secrets are only ever passed through `env:` and are never echoed.
+  # Upload order matters: the APK and the web zip first, the manifest (`quot3-web.json`) LAST, because the installed app only sees an update once the manifest exists.
+  android:
+    needs: release-notes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install the Android SDK platform and build-tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+
+      - name: Check the tag matches package.json version
+        shell: bash
+        run: |
+          PKG="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$PKG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $PKG"
+            exit 1
+          fi
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      # M26-8: the versionCode must go up with every release, and a release that changed anything native must say so in app-native.json.
+      - name: Check versionCode and app-native.json against the previous tag
+        shell: bash
+        run: |
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          : > "$RUNNER_TEMP/changed.txt"
+          : > "$RUNNER_TEMP/deps.diff"
+          if [ -n "$PREV" ]; then
+            echo "Previous tag: $PREV"
+            git diff --name-only "$PREV" "$GITHUB_REF_NAME" > "$RUNNER_TEMP/changed.txt"
+            git diff -U0 "$PREV" "$GITHUB_REF_NAME" -- package.json > "$RUNNER_TEMP/deps.diff"
+            node --input-type=module -e "import { versionCodeOf } from './tools/make-web-manifest.mjs'; const now = versionCodeOf(process.env.VERSION); const prev = versionCodeOf(process.argv[1].slice(1)); if (now <= prev) { console.log('versionCode ' + now + ' is not higher than the previous tag ' + process.argv[1] + ' (' + prev + ')'); process.exit(1) }" "$PREV"
+          fi
+          node tools/make-web-manifest.mjs --check-native "$RUNNER_TEMP/changed.txt" --deps-diff "$RUNNER_TEMP/deps.diff"
+
+      - run: npm ci
+
+      - name: Build the web bundle for the app
+        run: npm run build:app
+
+      - name: Copy the web bundle into the Android project
+        run: npx cap sync android
+
+      - name: Write the signing keystore to a temporary file
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "Secret ANDROID_KEYSTORE_BASE64 is missing: see docs/ANDROID_SIGNING.md"; exit 1; fi
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/quot3.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/quot3.jks" >> "$GITHUB_ENV"
+
+      - name: Build the signed APK
+        shell: bash
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for v in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "Secret $v is missing: see docs/ANDROID_SIGNING.md"; exit 1; fi
+          done
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Check the APK is signed and name it
+        shell: bash
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$APK" ]; then echo "No signed APK was produced (is the keystore wrong?)"; ls android/app/build/outputs/apk/release || true; exit 1; fi
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$APKSIGNER" verify --verbose "$APK" | tee "$RUNNER_TEMP/apksigner.txt"
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/apksigner.txt"
+          cp "$APK" "Quot3-${VERSION}.apk"
+
+      - name: Zip the web bundle and write the manifest
+        shell: bash
+        run: |
+          (cd dist-app && zip -r -q "../quot3-web-${VERSION}.zip" .)
+          node tools/make-web-manifest.mjs --zip "quot3-web-${VERSION}.zip" --out quot3-web.json --repo "$GITHUB_REPOSITORY"
+
+      - name: Upload the APK and the web zip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" "Quot3-${VERSION}.apk" "quot3-web-${VERSION}.zip" --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Upload the manifest LAST
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" quot3-web.json --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Delete the keystore file
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/quot3.jks"

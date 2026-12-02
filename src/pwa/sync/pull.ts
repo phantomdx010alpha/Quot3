@@ -3,7 +3,7 @@ import { createProgressTracker, type SyncProgress } from '../../shared/sync/prog
 import { PULL_KICK_DELAY_MS, PULL_MAX_PAGES_PER_RUN, SHARED_POLL_MS, SHARED_PULL_FAIL_CAP, SHARED_PULL_PAGE_SIZE, pollDelayMs } from '../../shared/sync/pull'
 import { type SharedBlock } from '../../shared/sync/push'
 import { getMetaValue } from '../data/metaRepo'
-import { txDone, type PhoneDb } from '../data/db'
+import type { PhoneDb } from '../data/db'
 import { ensureClockOffset } from './clock'
 import { APPLY_STORES, applyRecord, type ApplyOutcome } from './applier'
 import { ingestTx, putAsideTx } from './aside'
@@ -84,6 +84,8 @@ export interface PhonePullWorker {
   status(): PullStatus
 }
 
+/** Thrown inside the apply transaction to roll it back when the bill is open in the editor (not an error). */
+const HELD = Symbol('held')
 const emptyRun = (cursor: number, block: SharedBlock): PullRunResult => ({ pages: 0, applied: 0, skipped: 0, keptLocal: 0, aside: 0, unsupported: 0, deferred: 0, failed: 0, gaveUp: 0, held: 0, cursor, block })
 
 export function createPhonePullWorker(deps: PhonePullDeps, opts: PhoneWorkerOptions = {}): PhonePullWorker {
@@ -131,45 +133,45 @@ export function createPhonePullWorker(deps: PhonePullDeps, opts: PhoneWorkerOpti
       /** One record, one transaction. Throws only for a pause-worthy problem (never for a bad record). */
       const handle = async (raw: RawRecord & { fromBranch?: string | null }, payloadHash: string, tries: { attempts: number }): Promise<'done' | 'failed' | 'held'> => {
         const attempt = async (): Promise<'done' | 'held'> => {
-          db.assertWritable()
-          const tx = db.idb.transaction([...APPLY_STORES], 'readwrite')
-          const done = txDone(tx)
-          done.catch(() => undefined)
+          // One store transaction per record. Counters are added only after the commit (a rolled-back record counts nothing); `HELD` rolls back and is not an error.
+          const t = { aside: 0, skipped: 0, held: 0, unsupported: 0, deferred: 0, keptLocal: 0, applied: 0 }
+          let changed: { kind: string; recId: string } | null = null
           try {
-            const dec = await ingestTx(tx, raw, now())
-            if (dec.outcome === 'aside') {
-              putStateTx(tx, { kind: dec.kind, recId: dec.recId, baseVersion: dec.version, baseHash: payloadHash, serverSeq: raw.serverSeq ?? 0, syncedAt: now().toISOString() })
-              r.aside++
-            } else if (dec.outcome === 'invalid') {
-              throw new Error(`Record is not valid: ${dec.reason}`)
-            } else {
-              const rec: DecodedRecord = dec.record
-              const st = await getStateTx(tx, rec.kind, rec.recId)
-              if (st && st.baseVersion === rec.version && st.baseHash === rec.payloadHash) r.skipped++
-              else if (st && st.baseVersion > rec.version) r.skipped++ // an older copy of something already seen
-              else {
-                const out: ApplyOutcome = await applyRecord(tx, rec, { fromBranch: raw.fromBranch ?? null, offsetMs }, {
-                  localBranchId: branchId, orgId, now, newId: deps.newId, isOpen: deps.isOpen, floorSeq, revisionCap: deps.revisionCap
-                })
-                if (out !== 'held' && out !== 'unsupported' && out !== 'deferred' && out !== 'kept_local') {
-                  putStateTx(tx, { kind: rec.kind, recId: rec.recId, baseVersion: rec.version, baseHash: rec.payloadHash, serverSeq: rec.serverSeq, syncedAt: now().toISOString() })
+            await db.store.transaction(APPLY_STORES, 'readwrite', async (tx) => {
+              const dec = await ingestTx(tx, raw, now())
+              if (dec.outcome === 'aside') {
+                await putStateTx(tx, { kind: dec.kind, recId: dec.recId, baseVersion: dec.version, baseHash: payloadHash, serverSeq: raw.serverSeq ?? 0, syncedAt: now().toISOString() })
+                t.aside++
+              } else if (dec.outcome === 'invalid') {
+                throw new Error(`Record is not valid: ${dec.reason}`)
+              } else {
+                const rec: DecodedRecord = dec.record
+                const st = await getStateTx(tx, rec.kind, rec.recId)
+                if (st && st.baseVersion === rec.version && st.baseHash === rec.payloadHash) t.skipped++
+                else if (st && st.baseVersion > rec.version) t.skipped++ // an older copy of something already seen
+                else {
+                  const out: ApplyOutcome = await applyRecord(tx, rec, { fromBranch: raw.fromBranch ?? null, offsetMs }, {
+                    localBranchId: branchId, orgId, now, newId: deps.newId, isOpen: deps.isOpen, floorSeq, revisionCap: deps.revisionCap
+                  })
+                  if (out === 'held') { t.held++; throw HELD }
+                  if (out !== 'unsupported' && out !== 'deferred' && out !== 'kept_local') {
+                    await putStateTx(tx, { kind: rec.kind, recId: rec.recId, baseVersion: rec.version, baseHash: rec.payloadHash, serverSeq: rec.serverSeq, syncedAt: now().toISOString() })
+                  }
+                  if (out === 'unsupported') t.unsupported++
+                  else if (out === 'deferred') t.deferred++
+                  else if (out === 'kept_local') t.keptLocal++
+                  else if (out === 'ignored') t.skipped++
+                  else t.applied++
+                  if (out === 'inserted' || out === 'updated') changed = { kind: rec.kind, recId: rec.recId }
                 }
-                if (out === 'held') r.held++
-                else if (out === 'unsupported') r.unsupported++
-                else if (out === 'deferred') r.deferred++
-                else if (out === 'kept_local') r.keptLocal++
-                else if (out === 'ignored') r.skipped++
-                else r.applied++
-                if (out === 'held') { tx.abort(); await done.catch(() => undefined); return 'held' }
-                if (out === 'inserted' || out === 'updated') queueMicrotask(() => { try { deps.onChanged?.(rec.kind, rec.recId) } catch { /* a listener never breaks the worker */ } })
               }
-            }
+            })
           } catch (e) {
-            try { tx.abort() } catch { /* already finished */ }
-            await done.catch(() => undefined)
+            if (e === HELD) { r.held += t.held; return 'held' }
             throw e
           }
-          await done
+          r.aside += t.aside; r.skipped += t.skipped; r.unsupported += t.unsupported; r.deferred += t.deferred; r.keptLocal += t.keptLocal; r.applied += t.applied
+          if (changed) { const c: { kind: string; recId: string } = changed; queueMicrotask(() => { try { deps.onChanged?.(c.kind, c.recId) } catch { /* a listener never breaks the worker */ } }) }
           return 'done'
         }
         try {
@@ -181,11 +183,10 @@ export function createPhonePullWorker(deps: PhonePullDeps, opts: PhoneWorkerOpti
           const attempts = tries.attempts + 1
           if (attempts >= SHARED_PULL_FAIL_CAP) {
             // Give up: keep the record whole in the set-aside list (nothing is lost) and remember its version so it is not pulled again.
-            db.assertWritable()
-            const tx = db.idb.transaction(['sync_aside', 'sync_record_state'], 'readwrite')
-            await putAsideTx(tx, { kind: raw.kind, recId: raw.recId, version: raw.version, minReaderVer: raw.minReaderVer, payloadJson: asideEnvelopeJson(raw), seenAt: now().toISOString() })
-            putStateTx(tx, { kind: raw.kind, recId: raw.recId, baseVersion: raw.version, baseHash: payloadHash, serverSeq: raw.serverSeq ?? 0, syncedAt: now().toISOString() })
-            await txDone(tx)
+            await db.store.transaction(['sync_aside', 'sync_record_state'], 'readwrite', async (tx) => {
+              await putAsideTx(tx, { kind: raw.kind, recId: raw.recId, version: raw.version, minReaderVer: raw.minReaderVer, payloadJson: asideEnvelopeJson(raw), seenAt: now().toISOString() })
+              await putStateTx(tx, { kind: raw.kind, recId: raw.recId, baseVersion: raw.version, baseHash: payloadHash, serverSeq: raw.serverSeq ?? 0, syncedAt: now().toISOString() })
+            })
             await removePullFail(db, raw.kind, raw.recId)
             r.gaveUp++
             return 'failed'
