@@ -15,7 +15,8 @@ import {
   type PushStatus, type SharedBlock
 } from '../../shared/sync/push'
 import { AppError } from '../ipc/envelope'
-import { encodeLocalRecord } from './billRecordV2'
+import { encodeLocalRecord, type FintrayPushSource } from './billRecordV2'
+import { isFintrayKind } from '../../shared/fintray/syncRecords'
 import { SHARED_PAYLOAD_MAX_BYTES, SHARED_PUSH_MAX_ITEMS, SharedTransportError, type PushItem, type SharedStoreTransport } from './sharedTransport'
 import { ensureClockOffset } from './sharedState'
 import type { SharedCredentials } from './activationV2'
@@ -47,6 +48,8 @@ export interface PushWorkerV2Deps {
   /** Phase 241: Price List records (outbox rows whose id is a tier / category / tab / row id). */
   priceList?: Pick<PriceListRepo, 'getSyncRecord'>
   records: SyncRecordRepo
+  /** Phase 323: FinTray's records (its own database). Same outbox, same `sn_push`. */
+  fintray?: FintrayPushSource
   sync: Pick<SyncStateRepo, 'get' | 'set'>
   /** `activationV2.connect()` (a signed-in transport + the credentials). */
   connect: () => Promise<{ transport: SharedStoreTransport; creds: Pick<SharedCredentials, 'license' | 'branchId'> }>
@@ -154,7 +157,7 @@ export function createPushWorkerV2(deps: PushWorkerV2Deps, opts: PushWorkerV2Opt
 
   /** `null` = nothing to send any more (the bill / rule was purged). Throws for a row that cannot be encoded (it is blamed by the caller). */
   function prepare(row: OutboxItem, offsetMs: number | null): Prepared | null {
-    const enc = encodeLocalRecord({ bills: deps.bills, itemRules: deps.itemRules, parties: deps.parties, priceList: deps.priceList }, row.billId, { offsetMs, appVer: deps.appVer })
+    const enc = encodeLocalRecord({ bills: deps.bills, itemRules: deps.itemRules, parties: deps.parties, priceList: deps.priceList, fintray: deps.fintray }, row.billId, { offsetMs, appVer: deps.appVer })
     if (!enc) return null
     const base = records.getState(enc.kind, enc.recId)?.baseVersion ?? 0
     return { row, item: { kind: enc.kind, recId: enc.recId, baseVersion: base, payload: enc.payload, payloadHash: enc.payloadHash, schemaVer: enc.schemaVer, minReaderVer: enc.minReaderVer, appVer: enc.appVer, editedAt: enc.editedAt, deleted: enc.deleted } }
@@ -201,7 +204,11 @@ export function createPushWorkerV2(deps: PushWorkerV2Deps, opts: PushWorkerV2Opt
       const out = res[i]
       if (!out || out.recId !== p.item.recId || out.kind !== p.item.kind) throw new Error('The server answered a different list than was sent.')
       records.transaction(() => {
-        if (out.outcome === 'refused') {
+        if (out.outcome === 'refused' && isFintrayKind(p.item.kind)) {
+          deps.fintray?.refused(p.item.kind, p.item.recId)
+          r.refused++
+          log.warn('The server did not accept a FinTray record: this seat may not share FinTray', { kind: p.item.kind })
+        } else if (out.outcome === 'refused') {
           keepRefused(p, out.code ?? 'Q3P01', out.missing ?? [], at)
           r.refused++
           log.warn('The main branch did not accept a Price List change', { kind: p.item.kind, code: out.code ?? 'Q3P01', missing: out.missing ?? [] })
@@ -210,6 +217,7 @@ export function createPushWorkerV2(deps: PushWorkerV2Deps, opts: PushWorkerV2Opt
           r.lost++
         } else {
           records.putState({ kind: p.item.kind, recId: p.item.recId, baseVersion: out.version, baseHash: p.item.payloadHash, serverSeq: out.serverSeq, syncedAt: at })
+          if (isFintrayKind(p.item.kind)) deps.fintray?.sent(p.item.recId, out.serverSeq)
           if (out.outcome === 'accepted') r.accepted++
           else if (out.outcome === 'noop') r.noop++
           else r.won++

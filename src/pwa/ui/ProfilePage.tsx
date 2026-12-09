@@ -6,6 +6,8 @@ import { loadProfileInput, type ProfileEngine } from './loadProfile'
 import { buildProfile, diagnosticsText, type ProfileInput } from './profileModel'
 import { useSeatRights } from './useSeatRights'
 import { copyText } from '../platform/copyText'
+import { FintrayProfileEntry } from './fintray/FintrayPages'
+import type { FintrayPushController } from '../native/fintrayPush'
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -14,6 +16,10 @@ const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 export function ProfilePage(props: {
   db: PhoneDb | null; version: string; engine?: ProfileEngine | null; storageEnv?: StorageEnv
   onOpenCompany?: () => void; onOpenPayments?: () => void
+  /** Phase 325: only passed when this phone has `seeFintray`; the FinTray row is not drawn otherwise. */
+  onOpenFintray?: () => void
+  /** Phase 326: FinTray notifications (Android app only). */
+  fintrayPush?: FintrayPushController
 }): ReactElement {
   const { db } = props
   const { flags, source, checkedAt } = useSeatRights()
@@ -57,6 +63,7 @@ export function ProfilePage(props: {
           ) : null}
         </section>
       ))}
+      {props.onOpenFintray ? <FintrayProfileEntry onOpen={props.onOpenFintray} push={props.fintrayPush} /> : null}
       {note ? <p className="q3-note" role="status">{note}</p> : null}
     </section>
   )

@@ -44,7 +44,7 @@ describe('Phase 288 phone seat rights', () => {
     const { rt } = await setup()
     await rt.refreshSeatRights({ force: true })
     expect(rt.getSeatRights().source).toBe('not_linked')
-    expect(rt.getSeatRights().flags).toEqual(ALL_SEAT_RIGHTS)
+    expect(rt.getSeatRights().flags).toEqual({ ...ALL_SEAT_RIGHTS, seeFintray: false })
   })
   it('linked as seat 2 with no row = Staff (default); after seat 1 saves, the phone gets the row on the next ask', async () => {
     const { rt, server, orgId, db } = await setup()
@@ -89,12 +89,12 @@ describe('Phase 288 phone seat rights', () => {
     expect(rt.getSeatRights().source).toBe('unknown_staff')
     expect(rt.getSeatRights().flags).toEqual(PRESETS.Staff)
   })
-  it('an old company project (no SQL 23): everything except editPayments, asked again at most once per 24 h', async () => {
+  it('an old company project (no SQL 23): everything except editPayments and seeFintray, asked again at most once per 24 h', async () => {
     const { rt, ctl, db } = await setup({ installed: false })
     await link(rt)
     await rt.refreshSeatRights({ force: true })
     expect(rt.getSeatRights().source).toBe('server_unaware')
-    expect(rt.getSeatRights().flags).toEqual({ ...ALL_SEAT_RIGHTS, editPayments: false })
+    expect(rt.getSeatRights().flags).toEqual({ ...ALL_SEAT_RIGHTS, editPayments: false, seeFintray: false })
     const calls = ctl.calls
     await rt.refreshSeatRights() // throttled: inside 24 h
     await rt.refreshSeatRights({ afterRefused: true })
@@ -117,7 +117,7 @@ describe('Phase 288 phone seat rights', () => {
   it('seat 1 = everything whatever is cached; unlinked = everything', () => {
     const cached = { seatNo: 1, flags: { ...PRESETS.Viewer }, configured: true, at: '' }
     expect(resolveSeatRights({ linked: true, cached, status: { serverKnows: 'yes', at: '', error: '' } })).toMatchObject({ source: 'seat1', flags: ALL_SEAT_RIGHTS })
-    expect(resolveSeatRights({ linked: false, cached: { ...cached, seatNo: 2 }, status: { serverKnows: 'yes', at: '', error: '' } }).flags).toEqual(ALL_SEAT_RIGHTS)
+    expect(resolveSeatRights({ linked: false, cached: { ...cached, seatNo: 2 }, status: { serverKnows: 'yes', at: '', error: '' } }).flags).toEqual({ ...ALL_SEAT_RIGHTS, seeFintray: false })
     // a phone that learned it is seat 1 from the Price List answer never gets restricted by the unaware rule
     expect(resolveSeatRights({ linked: true, cached: null, status: { serverKnows: 'no', at: '', error: '' }, seatHint: 1 }).flags).toEqual(ALL_SEAT_RIGHTS)
   })

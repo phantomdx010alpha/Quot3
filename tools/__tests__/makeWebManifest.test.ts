@@ -86,6 +86,30 @@ describe('make-web-manifest tool (synthetic files, no network)', () => {
     expect(out.join('\n')).not.toContain(bytes.toString())
   })
 
+  it('Phase 316: apk fields are optional, all-or-none, and the code is versionCodeOf(version)', () => {
+    const ok = { version: '0.1.70', repo: 'o/r', sha256: SHA, minNative: 169, schemaMax: 3 }
+    expect(Object.keys(buildManifest(ok))).not.toContain('apkSha256')
+    const m = buildManifest({ ...ok, apk: { sha256: 'b'.repeat(64), size: 31457280 } })
+    expect(m.format).toBe(1)
+    expect(Object.keys(m).slice(-3)).toEqual(['apkSha256', 'apkSize', 'apkVersionCode'])
+    expect(m.apkVersionCode).toBe(170); expect(m.apkSize).toBe(31457280)
+    expect(() => buildManifest({ ...ok, apk: { sha256: 'B'.repeat(64), size: 5 } })).toThrow('apk.sha256')
+    expect(() => buildManifest({ ...ok, apk: { sha256: 'b'.repeat(64), size: 0 } })).toThrow('apk.size')
+    expect(() => buildManifest({ ...ok, apk: { sha256: 'b'.repeat(64), size: 401 * 1024 * 1024 } })).toThrow('apk.size')
+    expect(() => buildManifest({ ...ok, apk: { sha256: 'b'.repeat(64) } as unknown as { sha256: string; size: number } })).toThrow('apk.size')
+  })
+
+  it('Phase 316: CLI --apk hashes the real file; a wrongly named apk is refused', () => {
+    const d = project({ version: '0.1.70', nativeSince: 169 })
+    writeFileSync(join(d, 'quot3-web-0.1.70.zip'), 'zip'); const apk = Buffer.from('fake apk bytes')
+    writeFileSync(join(d, 'Quot3-0.1.70.apk'), apk); writeFileSync(join(d, 'other.apk'), 'x')
+    const out: string[] = []
+    expect(main(['--zip', 'quot3-web-0.1.70.zip', '--out', 'm.json', '--repo', 'o/r', '--apk', 'Quot3-0.1.70.apk'], d, (s) => out.push(s))).toBe(0)
+    const m = JSON.parse(readFileSync(join(d, 'm.json'), 'utf8'))
+    expect(m.apkSha256).toBe(sha256Hex(apk)); expect(m.apkSize).toBe(apk.length); expect(m.apkVersionCode).toBe(170)
+    expect(main(['--zip', 'quot3-web-0.1.70.zip', '--out', 'm2.json', '--apk', 'other.apk'], d, (s) => out.push(s))).toBe(1)
+  })
+
   it('CLI refuses a wrongly named zip', () => {
     const d = project(); writeFileSync(join(d, 'web.zip'), 'x')
     const out: string[] = []

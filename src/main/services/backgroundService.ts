@@ -28,6 +28,10 @@ export interface BackgroundDeps {
   /** False in a dev run (it would register the dev Electron binary as a login item) and on other platforms. */
   loginItemSupported: boolean
   log?: Pick<Logger, 'info' | 'warn' | 'error'>
+  /** Phase 320: what FinTray forces ON (it never switches anything off). The stored `background.*` settings are left as the owner set them. */
+  force?: () => { keepRunning: boolean; startWithWindows: boolean }
+  /** Phase 320: also called on resume / unlock (FinTray scans for mail that came while the PC slept). */
+  onWake?: () => void
 }
 
 export interface BackgroundService {
@@ -44,7 +48,11 @@ export function createBackgroundService(deps: BackgroundDeps): BackgroundService
   let trayShown = false
   let unwake: (() => void) | null = null
 
-  const current = (): BackgroundSettings => readBackgroundSettings(deps.settings.getAll())
+  const current = (): BackgroundSettings => {
+    const s = readBackgroundSettings(deps.settings.getAll())
+    const f = deps.force?.()
+    return f ? { startWithWindows: s.startWithWindows || f.startWithWindows, keepRunning: s.keepRunning || f.keepRunning } : s
+  }
 
   const refreshTray = (): void => {
     const st = deps.watch.status()
@@ -71,7 +79,10 @@ export function createBackgroundService(deps: BackgroundDeps): BackgroundService
   return {
     start() {
       apply()
-      if (!unwake) unwake = deps.ports.onWake(() => { void deps.watch.scan().catch((err: unknown) => deps.log?.warn('Wake rescan failed', { err })) })
+      if (!unwake) unwake = deps.ports.onWake(() => {
+        void deps.watch.scan().catch((err: unknown) => deps.log?.warn('Wake rescan failed', { err }))
+        try { deps.onWake?.() } catch (err) { deps.log?.warn('Wake hook failed', { err }) }
+      })
     },
     apply,
     stop() { unwake?.(); unwake = null; if (trayShown) { try { deps.ports.hideTray() } catch { /* closing */ } trayShown = false } },

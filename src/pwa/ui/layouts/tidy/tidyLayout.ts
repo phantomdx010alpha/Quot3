@@ -1,5 +1,6 @@
 import { ProfileScreen } from '../shared/ProfileScreen'
 import { PaymentsScreen } from '../shared/PaymentsScreen'
+import { FintrayScreen } from '../shared/FintrayScreen'
 import { TidyBillView } from './TidyBillView'
 import { TidyBills } from './TidyBills'
 import { TidyEditor } from './TidyEditor'
@@ -14,7 +15,7 @@ import type { BuiltLayoutDefinition } from '../types'
 export const tidyLayout: BuiltLayoutDefinition = {
   id: 'tidy',
   Shell: TidyShell,
-  screens: { home: TidyHome, history: TidyBills, billview: TidyBillView, pricelist: gatedScreen(TidyPriceList, 'seePriceList'), payments: gatedScreen(PaymentsScreen, 'seePayments'), profile: ProfileScreen },
+  screens: { home: TidyHome, history: TidyBills, billview: TidyBillView, pricelist: gatedScreen(TidyPriceList, 'seePriceList'), payments: gatedScreen(PaymentsScreen, 'seePayments'), profile: ProfileScreen, fintray: gatedScreen(FintrayScreen, 'seeFintray') },
   Editor: TidyEditor,
   navItems: TIDY_TABS.map((t) => ({ route: t.route, label: t.label, Icon: t.Icon })),
   reusesClassic: ['customers', 'customer', 'settings', 'about', 'trash']

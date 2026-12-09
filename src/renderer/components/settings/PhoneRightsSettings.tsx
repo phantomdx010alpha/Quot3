@@ -9,7 +9,7 @@ const when = (iso: string): string => { const d = new Date(iso); return Number.i
 
 /**
  * Phase 287 (M25) - the "Phone rights" block of ONE seat (never seat 1), opened from Settings > Company seats next to the Price List rights.
- * Eleven toggles in plain words, the three presets, Save, the last saved line, and the honest limit. Everything is a native control, so Tab / Space / Enter work.
+ * Twelve toggles in plain words, the three presets, Save, the last saved line, and the honest limit. Everything is a native control, so Tab / Space / Enter work.
  */
 export function PhoneRightsSettings({ seatNo }: { seatNo: number }): React.JSX.Element {
   const status = useSeatRightsStore((s) => s.status)

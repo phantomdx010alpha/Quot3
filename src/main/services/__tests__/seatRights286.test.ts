@@ -60,11 +60,12 @@ describe('Phase 286 seat rights service + transport', () => {
     expect(row.flags).toEqual(ALL_SEAT_RIGHTS)
     expect((await (await m.transportFor(1)).seatRightsGet({ license: KEY })).flags).toEqual(ALL_SEAT_RIGHTS)
   })
-  it('seeded existing seats get everything (what SQL 23 does at migration)', async () => {
+  it('seeded existing seats get the eleven rights, FinTray only for seat 1 (what SQL 23 does at migration)', async () => {
     const m = await make()
     m.server.seedSeatRights(m.orgId)
     const rows = await m.svc.list()
-    expect(rows.every((r) => r.configured && SEAT_FLAGS_ALL(r.flags))).toBe(true)
+    // SQL 23 wrote the eleven keys only, so a seeded seat other than 1 has seeFintray OFF (Phase 324)
+    expect(rows.every((r) => r.configured && SEAT_FLAGS_ALL({ ...r.flags, seeFintray: true }) && r.flags.seeFintray === (r.seatNo === 1))).toBe(true)
   })
   it('a non-seat-1 caller gets seat1_only for list and set', async () => {
     const m = await make({ asSeat: 2 })
@@ -86,7 +87,7 @@ describe('Phase 286 seat rights service + transport', () => {
     await expect(m.svc.list()).rejects.toMatchObject({ code: 'not_available', message: NOT_AVAILABLE_TEXT })
     await expect(m.svc.set(2, staff())).rejects.toMatchObject({ code: 'not_available' })
     await expect((await m.transportFor(2)).seatRightsGet({ license: KEY })).rejects.toMatchObject({ kind: 'not_installed' })
-    expect(effectiveRights({ seatNo: 2, linked: true, granted: undefined, configured: null, serverKnows: 'no' })).toEqual({ ...ALL_SEAT_RIGHTS, editPayments: false })
+    expect(effectiveRights({ seatNo: 2, linked: true, granted: undefined, configured: null, serverKnows: 'no' })).toEqual({ ...ALL_SEAT_RIGHTS, editPayments: false, seeFintray: false })
   })
   it('without shared sync the service refuses (nothing to set)', async () => {
     const m = await make()
@@ -107,7 +108,7 @@ describe('Phase 286 seat rights service + transport', () => {
     await expect(m.svc.set(2, { seeAddress: true })).rejects.toMatchObject({ code: 'VALIDATION' })
     await expect(m.svc.set(51, staff())).rejects.toMatchObject({ code: 'VALIDATION' })
   })
-  it('IPC: strict zod input (eleven booleans, seat 1..50, no extra keys) and the envelope', async () => {
+  it('IPC: strict zod input (twelve booleans, seat 1..50, no extra keys) and the envelope', async () => {
     const m = await make()
     const h = seatRightsHandlers(m.svc)
     expect(Object.keys(h).sort()).toEqual(['seatRights:list', 'seatRights:set'])

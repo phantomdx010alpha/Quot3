@@ -152,10 +152,16 @@ describe('Phase 308: Capacitor identity and the Android project', () => {
     expect(g).not.toMatch(/(storePassword|keyPassword)\s+['"]/)
     expect(g).toContain('versionName pkgVersion')
   })
-  it('the manifest: no cloud backup, portrait, internet only', () => {
+  it('the manifest: no cloud backup, portrait; permissions as frozen by Phases 308 and 315', () => {
     const m = read('android/app/src/main/AndroidManifest.xml')
     expect(m).toContain('android:allowBackup="false"'); expect(m).toContain('android:screenOrientation="portrait"')
-    expect(m.match(/uses-permission android:name="([^"]+)"/g)).toEqual(['uses-permission android:name="android.permission.INTERNET"'])
+    expect(m.match(/uses-permission android:name="([^"]+)"/g)).toEqual([
+      'uses-permission android:name="android.permission.INTERNET"',
+      'uses-permission android:name="android.permission.POST_NOTIFICATIONS"',
+      'uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"',
+      'uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"',
+      'uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"' // Phase 315: present only with tools:node="remove"
+    ])
   })
   it('the ignore rules keep build output and keystores out of git', () => {
     const g = read('.gitignore')

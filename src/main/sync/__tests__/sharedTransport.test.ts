@@ -441,7 +441,7 @@ describe('SupabaseSharedTransport (fake client)', () => {
 })
 
 describe('import boundaries (Phase 132)', () => {
-  it('only sharedTransport.ts imports @supabase/supabase-js; the renderer and shared code never do', async () => {
+  it('only the two transports (main/sync/sharedTransport.ts, pwa/sync/supabaseTransport.ts) import @supabase/supabase-js; the renderer and shared code never do', async () => {
     const { readdirSync, readFileSync, statSync } = await import('node:fs')
     const { join, resolve } = await import('node:path')
     const root = resolve(__dirname, '..', '..', '..')
@@ -453,6 +453,6 @@ describe('import boundaries (Phase 132)', () => {
       }
     }
     walk(root)
-    expect(hits).toEqual(['main/sync/sharedTransport.ts'])
+    expect(hits.sort()).toEqual(['main/sync/sharedTransport.ts', 'pwa/sync/supabaseTransport.ts']) // Phase 327: the phone transport (Phase 186 / 187) is the second, allowed importer
   })
 })

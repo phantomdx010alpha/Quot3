@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { billRecordSchema, billRowRecordSchema } from '../billModel'
+import { FINTRAY_KINDS, fintrayMetaData, fintrayTxnData, isFintrayKind } from '../fintray/syncRecords'
 import { ITEM_RULE_KINDS } from '../items/rules'
 import { canonicalJson } from './canonicalJson'
 import { PRICE_KINDS, priceCategoryData, priceRowData, priceTabData, priceTierData } from './priceListRecords'
@@ -26,7 +27,7 @@ export const SCHEMA_VER = 1
 /** Payload format number (`payload.v`). */
 export const PAYLOAD_V = 2
 
-export const RECORD_KINDS = ['bill', 'party', 'party_merge', 'item_rule', ...PRICE_KINDS] as const
+export const RECORD_KINDS = ['bill', 'party', 'party_merge', 'item_rule', ...PRICE_KINDS, ...FINTRAY_KINDS] as const
 export type RecordKind = (typeof RECORD_KINDS)[number]
 export const isRecordKind = (k: unknown): k is RecordKind => typeof k === 'string' && (RECORD_KINDS as readonly string[]).includes(k)
 
@@ -35,7 +36,9 @@ export const MIN_READER_VER_BY_KIND: Readonly<Record<RecordKind, number>> = {
   bill: 1, party: 1, party_merge: 1, item_rule: 1,
   // Phase 241 [A]: min_reader_ver stays 1. An app older than the Price List does not know these KINDS, so decodeRecord already sets them aside as
   // `unknown_kind` (kept in sync_aside, applied by retryAside after the update); raising READER_VER would also set aside every bill.
-  price_tier: 1, price_category: 1, price_tab: 1, price_row: 1
+  price_tier: 1, price_category: 1, price_tab: 1, price_row: 1,
+  // Phase 323: servers hide these kinds from `sn_pull`, so no older reader receives them.
+  fintray_txn: 1, fintray_meta: 1
 }
 
 /** The top-level payload keys this build knows, per kind (everything else is "unknown optional" and preserved). */
@@ -47,7 +50,9 @@ export const KNOWN_DATA_KEYS: Readonly<Record<RecordKind, readonly string[]>> = 
   price_tier: ['tier'],
   price_category: ['category'],
   price_tab: ['tab'],
-  price_row: ['row']
+  price_row: ['row'],
+  fintray_txn: ['txn'],
+  fintray_meta: ['meta']
 }
 const RESERVED_KEYS = ['v', 'kind', 'deleted'] as const
 
@@ -75,7 +80,8 @@ const ruleData = z.object({
 })
 const DATA_SCHEMAS = {
   bill: billData, party: partyData, party_merge: mergeData, item_rule: ruleData,
-  price_tier: priceTierData, price_category: priceCategoryData, price_tab: priceTabData, price_row: priceRowData
+  price_tier: priceTierData, price_category: priceCategoryData, price_tab: priceTabData, price_row: priceRowData,
+  fintray_txn: fintrayTxnData, fintray_meta: fintrayMetaData
 } as const
 
 /** Fields left out of the content hash (and only those), per kind and per known top-level object. */
@@ -90,7 +96,10 @@ const HASH_SKIP: Readonly<Record<RecordKind, Readonly<Record<string, readonly st
   price_tier: { tier: ['updatedAt', 'createdAt', 'deletedAt', 'branchId'] },
   price_category: { category: ['updatedAt', 'createdAt', 'deletedAt', 'branchId', 'updatedBySeat'] },
   price_tab: { tab: ['updatedAt', 'createdAt', 'deletedAt', 'branchId', 'updatedBySeat'] },
-  price_row: { row: ['updatedAt', 'createdAt', 'deletedAt', 'branchId', 'updatedBySeat'] }
+  price_row: { row: ['updatedAt', 'createdAt', 'deletedAt', 'branchId', 'updatedBySeat'] },
+  // Phase 323: when the mail arrived and which parser read it are not content; neither is when the owner's edit was made.
+  fintray_txn: { txn: ['receivedAt', 'parserVersion'] },
+  fintray_meta: { meta: ['updatedAt'] }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- SHA-256 (pure)
@@ -245,6 +254,7 @@ export function encodeRecord(input: EncodeInput): EncodedRecord {
   if (!isRecordKind(input.kind)) throw new TypeError(`encodeRecord: unknown kind ${String(input.kind)}`)
   if (typeof input.recId !== 'string' || input.recId === '') throw new TypeError('encodeRecord: recId is required')
   if (typeof input.editedAt !== 'string' || input.editedAt === '') throw new TypeError('encodeRecord: editedAt is required')
+  if (input.deleted && isFintrayKind(input.kind)) throw new TypeError('encodeRecord: FinTray history is permanent')
   const parsed = DATA_SCHEMAS[input.kind].safeParse(input.data)
   if (!parsed.success) throw new TypeError(`encodeRecord: ${input.kind} data is not valid: ${parsed.error.issues[0]?.message ?? 'unknown'}`)
   const payload = buildPayload(input.kind, parsed.data as Obj, input.deleted, parseUnknown(input.unknownJson, input.kind))
@@ -324,6 +334,7 @@ export function decodeRecord(raw: RawRecord, readerVer: number = READER_VER): De
   if (p.kind !== raw.kind) return { outcome: 'invalid', reason: 'payload kind does not match the record kind' }
   if (typeof p.deleted !== 'boolean') return { outcome: 'invalid', reason: 'payload has no deleted flag' }
   if (raw.deleted !== undefined && raw.deleted !== p.deleted) return { outcome: 'invalid', reason: 'deleted flag differs between the record and its payload' }
+  if (p.deleted && isFintrayKind(raw.kind)) return { outcome: 'invalid', reason: 'a FinTray record cannot be deleted' }
   const parsed = DATA_SCHEMAS[raw.kind].safeParse(p)
   if (!parsed.success) return { outcome: 'invalid', reason: `${raw.kind} data is not valid: ${parsed.error.issues[0]?.message ?? 'unknown'}` }
 

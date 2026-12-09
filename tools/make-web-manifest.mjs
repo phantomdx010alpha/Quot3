@@ -1,6 +1,7 @@
 // Phase 309 (M26-8): writes `quot3-web.json` (the app's update manifest) and guards `app-native.json`. Pure Node, NO dependencies.
 // CI (android job):  node tools/make-web-manifest.mjs --zip quot3-web-X.Y.Z.zip --out quot3-web.json [--notes "text"]
 //                    node tools/make-web-manifest.mjs --check-native <file listing changed paths, one per line>
+// Phase 316 (M27-10): `--apk Quot3-X.Y.Z.apk` adds the OPTIONAL `apkSha256` / `apkSize` / `apkVersionCode` (format stays 1).
 // Never prints or reads a secret. The manifest is ONE line of JSON and is uploaded to the release LAST.
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -9,6 +10,7 @@ import { basename, resolve } from 'node:path'
 export const MANIFEST_FORMAT = 1
 export const DEFAULT_REPO = 'phantomdx010alpha/Quot3'
 export const NOTES_MAX = 500
+export const APK_SIZE_MAX = 400 * 1024 * 1024
 
 /** `major*10000 + minor*100 + patch` (0.1.66 -> 166, 0.2.0 -> 200). Throws on anything that is not X.Y.Z with minor / patch below 100. */
 export function versionCodeOf(version) {
@@ -46,7 +48,7 @@ export function checkNativeSince({ changedFiles, nativeSince, versionCode, depsC
 }
 
 /** Builds the manifest object. Field order is the contract order. */
-export function buildManifest({ version, repo = DEFAULT_REPO, sha256, minNative, schemaMax, notes = '' }) {
+export function buildManifest({ version, repo = DEFAULT_REPO, sha256, minNative, schemaMax, notes = '', apk }) {
   if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('sha256 must be 64 lower-case hex characters')
   const code = versionCodeOf(version)
   if (!Number.isInteger(minNative) || minNative < 1 || minNative > code) throw new Error(`minNative ${minNative} must be a whole number from 1 to ${code}`)
@@ -55,7 +57,12 @@ export function buildManifest({ version, repo = DEFAULT_REPO, sha256, minNative,
   const text = String(notes).replace(/\s+/g, ' ').trim()
   if (text.length > NOTES_MAX) throw new Error(`notes are ${text.length} characters; the limit is ${NOTES_MAX}`)
   const base = `https://github.com/${repo}/releases/download/v${version}`
-  return { format: MANIFEST_FORMAT, version, webUrl: `${base}/quot3-web-${version}.zip`, sha256, minNative, apkUrl: `${base}/Quot3-${version}.apk`, schemaMax, notes: text }
+  const m = { format: MANIFEST_FORMAT, version, webUrl: `${base}/quot3-web-${version}.zip`, sha256, minNative, apkUrl: `${base}/Quot3-${version}.apk`, schemaMax, notes: text }
+  if (apk === undefined) return m
+  // Phase 316 (M27-10): all three APK fields or none; a half set is refused. The code is always `versionCodeOf(version)`.
+  if (typeof apk !== 'object' || apk === null || !/^[0-9a-f]{64}$/.test(apk.sha256 ?? '')) throw new Error('apk.sha256 must be 64 lower-case hex characters')
+  if (!Number.isInteger(apk.size) || apk.size < 1 || apk.size > APK_SIZE_MAX) throw new Error(`apk.size must be a whole number from 1 to ${APK_SIZE_MAX}`)
+  return { ...m, apkSha256: apk.sha256, apkSize: apk.size, apkVersionCode: code }
 }
 
 /** One line of JSON plus a newline. */
@@ -85,13 +92,20 @@ export function main(argv, cwd = process.cwd(), log = console.log) {
   }
   const zip = arg(argv, '--zip')
   const out = arg(argv, '--out') ?? 'quot3-web.json'
-  if (!zip) { log('usage: make-web-manifest.mjs --zip <file> [--out quot3-web.json] [--repo owner/name] [--notes text] | --check-native <list>'); return 2 }
+  if (!zip) { log('usage: make-web-manifest.mjs --zip <file> [--out quot3-web.json] [--repo owner/name] [--notes text] [--apk Quot3-X.Y.Z.apk] | --check-native <list>'); return 2 }
   if (basename(zip) !== `quot3-web-${pkg.version}.zip`) { log(`ERROR the zip must be named quot3-web-${pkg.version}.zip`); return 1 }
   const repo = arg(argv, '--repo') ?? process.env.GITHUB_REPOSITORY ?? DEFAULT_REPO
   const schemaMax = readSchemaMax(readFileSync(resolve(cwd, 'src/pwa/data/db.ts'), 'utf8'))
-  const manifest = buildManifest({ version: pkg.version, repo, sha256: sha256Hex(readFileSync(resolve(cwd, zip))), minNative: native.nativeSince, schemaMax, notes: arg(argv, '--notes') ?? '' })
+  const apkPath = arg(argv, '--apk')
+  let apk
+  if (apkPath) {
+    if (basename(apkPath) !== `Quot3-${pkg.version}.apk`) { log(`ERROR the apk must be named Quot3-${pkg.version}.apk`); return 1 }
+    const bytes = readFileSync(resolve(cwd, apkPath))
+    apk = { sha256: sha256Hex(bytes), size: bytes.length }
+  }
+  const manifest = buildManifest({ version: pkg.version, repo, sha256: sha256Hex(readFileSync(resolve(cwd, zip))), minNative: native.nativeSince, schemaMax, notes: arg(argv, '--notes') ?? '', apk })
   writeFileSync(resolve(cwd, out), manifestText(manifest))
-  log(`wrote ${out}: version ${manifest.version}, minNative ${manifest.minNative}, schemaMax ${manifest.schemaMax}, sha256 ${manifest.sha256.slice(0, 12)}...`)
+  log(`wrote ${out}: version ${manifest.version}, minNative ${manifest.minNative}, schemaMax ${manifest.schemaMax}, sha256 ${manifest.sha256.slice(0, 12)}...${apk ? `, apk ${apk.size} bytes` : ', no apk fields'}`)
   return 0
 }
 

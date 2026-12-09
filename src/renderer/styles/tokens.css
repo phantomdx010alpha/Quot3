@@ -48,6 +48,12 @@
   --gradient-panel: none;
   --gradient-accent: none;
   --accent-glow: none;
+  /* Phase 321 (M27 D2): FinTray pages. Built from existing tokens so every theme works with no extra block; a theme MAY override them. */
+  --fintray-credit: var(--ok);
+  --fintray-debit: var(--danger);
+  --fintray-banner-bg: var(--surface-inset);
+  --fintray-row-hover: var(--grid-active-row-bg);
+  --fintray-row-height: 52px;
 
   --z-grid: 1;
   --z-popover: 50;

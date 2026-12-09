@@ -36,3 +36,11 @@ android/captures/
 android/**/.cxx/
 *.jks
 *.keystore
+
+# Milestone 27 (planned 2026-12-07): read-only reference copy of the standalone FinTray app. Stays in the handoff zip, never goes to GitHub.
+# It holds the owner's REAL bank-alert samples (docs/reference/fintray/docs/reference/fixtures/kotak_samples.txt).
+docs/reference/fintray/
+
+# Phase 315 (M27): Firebase / FCM secrets are never committed (CI writes google-services.json from a secret)
+android/app/google-services.json
+*service-account*.json

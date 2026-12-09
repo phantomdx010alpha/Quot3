@@ -16,6 +16,9 @@ import type { CustomerInput, CustomerRow } from './customers/customerList'
 import type { DuplicateSuggestion, MergeResult, UndoMergeResult, UnifyResult } from './customers/duplicates'
 import type { ColumnMapping, ImportMode, PartyImportPreview, PartyImportReport, PartyImportSummary, PartyImportUndoResult } from './partyImport/partyImport'
 import type { ClashChoice, ImportReport } from './legacyImport/plan'
+import type { FintrayCall, FintrayStatus } from './fintray/channels'
+import type { FintraySettings, FintrayPatch } from './fintray/settings'
+import type { TxnFilterInput } from './fintray/ipc'
 import type { LegacyWatchStatus } from './legacyWatch/watchConfig'
 import type { ActivityItem, ReviewAction, ReviewLists } from './legacyWatch/reviewTypes'
 import type { LegacyBillTag, LegacyPickResult, ReportFormat } from './legacyImport/uiModel'
@@ -210,7 +213,13 @@ export const EVENT_CHANNELS = [
   /** Phase 171: a shared theme file was written or removed on this PC; reload the theme list. */
   'themes:changed',
   /** Phase 198: Alt+Left was pressed (also while a game frame has focus); the Games player leaves the game. */
-  'games:leave'
+  'games:leave',
+  // Phase 320 (M27-3): FinTray events (the list is `FINTRAY_EVENTS` in shared/fintray/channels.ts)
+  'fintray:status',
+  'fintray:txn-new',
+  'fintray:away',
+  'fintray:progress',
+  'fintray:sync'
 ] as const
 export type EventChannel = (typeof EVENT_CHANNELS)[number]
 
@@ -643,6 +652,53 @@ export interface Quot3Bridge {
     seatRegen(input: { seatNo: number }): Promise<Result<SeatView>>
     profileGet(): Promise<Result<ProfileView>>
     profileSet(input: { name: string; phone: string; address: string; logo?: string | null; expectVersion?: number }): Promise<Result<ProfileView>>
+  }
+  /** Phase 320 (M27-3): FinTray (desktop only). Row shapes are `unknown` until the pages (Phases 321-322) fix them [A]. */
+  fintray: {
+    settingsGet: FintrayCall<undefined, FintraySettings>
+    settingsSet: FintrayCall<FintrayPatch, { settings: FintraySettings; errors: string[] }>
+    rulesGet: FintrayCall<undefined, unknown>
+    rulesSet: FintrayCall<Record<string, unknown>, unknown>
+    rulesLearnCategory: FintrayCall<{ id: number; category: string }, { ok: boolean }>
+    txnList: FintrayCall<TxnFilterInput, { rows: unknown[]; total: number }>
+    txnGet: FintrayCall<{ id: number; includeRaw?: boolean }, unknown>
+    txnSetMeta: FintrayCall<{ id: number; category?: string | null; note?: string | null; tags?: string[]; hidden?: boolean; notDup?: boolean }, { ok: boolean }>
+    txnFacets: FintrayCall<undefined, { accounts: string[]; kinds: string[]; categories: string[]; total: number }>
+    statsSummary: FintrayCall<TxnFilterInput, unknown>
+    partiesList: FintrayCall<TxnFilterInput, unknown>
+    reviewList: FintrayCall<{ includeReviewed?: boolean }, unknown[]>
+    reviewReparse: FintrayCall<{ emailId: number }, unknown>
+    reviewMark: FintrayCall<{ emailId: number; state: string }, { ok: boolean }>
+    ignoredList: FintrayCall<undefined, unknown>
+    ignoredToggle: FintrayCall<{ subject: string; ignore: boolean }, { ok: boolean }>
+    insightsGaps: FintrayCall<undefined, { total: number; gaps: unknown[] }>
+    exportCsv: FintrayCall<TxnFilterInput, { path: string | null }>
+    secretSet: FintrayCall<{ password: string }, { ok: boolean }>
+    secretHas: FintrayCall<undefined, { has: boolean }>
+    secretClear: FintrayCall<undefined, { ok: boolean }>
+    mailTest: FintrayCall<undefined, { ok: boolean; step?: 'connect' | 'login' | 'folder'; message: string }>
+    mailStatus: FintrayCall<undefined, FintrayStatus>
+    mailCheckNow: FintrayCall<undefined, FintrayStatus>
+    mailPause: FintrayCall<{ paused?: boolean }, FintrayStatus>
+    mailStart: FintrayCall<undefined, FintrayStatus>
+    mailStop: FintrayCall<undefined, FintrayStatus>
+    backfillRun: FintrayCall<{ since: string }, { total: number; processed: number }>
+    backfillRescan: FintrayCall<{ since: string }, { total: number; processed: number }>
+    backupRun: FintrayCall<undefined, { path: string }>
+    backupInfo: FintrayCall<undefined, { lastAt: number | null; dir: string; count: number }>
+    importPreview: FintrayCall<{ folder?: string }, unknown>
+    importRun: FintrayCall<{ folder?: string }, unknown>
+    alertTest: FintrayCall<undefined, { ok: boolean }>
+    alertClose: FintrayCall<undefined, { ok: boolean }>
+    alertClick: FintrayCall<undefined, { ok: boolean }>
+    awayGet: FintrayCall<undefined, { pending: unknown[] }>
+    awayDismiss: FintrayCall<{ id: number }, { ok: boolean }>
+    awayOpen: FintrayCall<{ id: number }, { ok: boolean }>
+    syncGet: FintrayCall<undefined, { share: boolean; allowed: boolean; lastPushAt: number | null; lastPullAt: number | null }>
+    syncSet: FintrayCall<{ share: boolean }, unknown>
+    pushGet: FintrayCall<undefined, { enabled: boolean; hasKey: boolean; projectId: string }>
+    pushSet: FintrayCall<{ enabled: boolean; includeAmount: boolean }, unknown>
+    appInfo: FintrayCall<undefined, { dataDir: string; vaultAvailable: boolean; version: string; backgroundMode: boolean; loadErrors: string[] }>
   }
   on(channel: EventChannel, callback: (payload: unknown) => void): () => void
 }

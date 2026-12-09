@@ -45,6 +45,7 @@ import { useUpdateStore } from '../stores/updateStore'
 import { toggleSync, useSyncStatusStore } from '../stores/syncStatusStore'
 import { billSteppingActive, currentPagingMode, stepOpenedBill, stepParty } from '../stores/pagingActions'
 import { formatActionId, type ActionId } from '@shared/shortcuts'
+import { FINTRAY_ACTION_IDS, runFintray } from '../stores/fintrayActions'
 import { listFormats } from '@shared/format/registry'
 
 /** Run a party-bar port; from another page, go to Create first and run it once the bar has mounted. */
@@ -90,6 +91,9 @@ export function useAppActions(): ActionHandlers {
     () => ({
       // Phase 20: one handler per registered format (Alt+1 / Alt+2 and the palette), generated from the registry.
       ...Object.fromEntries(listFormats().map((f) => [formatActionId(f.id), () => { switchFormat(f.id) }])) as Partial<Record<ActionId, () => void>>,
+      // Phase 321 (M27): FinTray. Every command also lives in the palette (rule 4.7); all of them run through `runFintray`.
+      ...Object.fromEntries(FINTRAY_ACTION_IDS.map((id) => [id, () => { void runFintray(id) }])) as Partial<Record<ActionId, () => void>>,
+      'nav.fintray': () => navigate(ROUTES.fintray),
       'nav.dashboard': () => navigate(ROUTES.dashboard),
       'nav.create': () => navigate(ROUTES.create),
       'nav.history': () => navigate(ROUTES.history),

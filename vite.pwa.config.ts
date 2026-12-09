@@ -47,7 +47,7 @@ export default defineConfig(({ mode }) => {
     publicDir: resolve('pwa-static'),
     base: '/',
     plugins: [react(), ...(app ? [quot3AppShell()] : [quot3ServiceWorker(pkg.version)])],
-    define: { __QUOT3_APP_VERSION__: JSON.stringify(pkg.version), __QUOT3_TARGET__: JSON.stringify(app ? 'app' : 'pwa') },
+    define: { __QUOT3_APP_VERSION__: JSON.stringify(pkg.version), __QUOT3_TARGET__: JSON.stringify(app ? 'app' : 'pwa'), __QUOT3_PUSH__: JSON.stringify(app && process.env.QUOT3_PUSH === '1') },
     resolve: { alias: { '@shared': resolve('src/shared'), '@pwa': resolve('src/pwa') } },
     build: { outDir: resolve(app ? 'dist-app' : 'dist-pwa'), emptyOutDir: true, target: 'es2022', sourcemap: false },
     server: { host: true, port: 5174 }

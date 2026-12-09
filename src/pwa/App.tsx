@@ -3,6 +3,7 @@ import { activeTab, canGoBack, createRouter, currentRoute, goBack, navigate, nav
 import { detectCapabilities, readBrowserEnv, type Capabilities } from './platform/flags'
 import { browserBackEnv, installBackGuard, type BackEnv } from './platform/backButton'
 import { isNativeApp } from './native/platform'
+import { paramFromRoute } from './native/fintrayPush'
 import { registerServiceWorker, shouldCheckForUpdate, updateBannerModel, type UpdateHandle } from './platform/swUpdate'
 import { isOnline, OFFLINE_NOTE, watchOnline } from './platform/online'
 import { browserInstallEnv, createInstallController, type InstallController } from './platform/installPrompt'
@@ -62,7 +63,8 @@ const TITLES: Record<RouteName, string> = {
   customer: 'Customer',
   pricelist: 'Price List',
   payments: 'Payments',
-  profile: 'Profile'
+  profile: 'Profile',
+  fintray: 'FinTray'
 }
 
 export interface AppProps {
@@ -137,6 +139,20 @@ export function App(props: AppProps = {}): ReactElement {
     if (!isNativeApp() || !services?.db || loadError) return
     void import('./native/webUpdate').then((m) => m.markAppReadyReal()).catch(() => { /* not in the app */ })
   }, [services?.db, loadError])
+
+  // Phase 326 (M27-13): FinTray notifications (Android app only; a no-op elsewhere). A tap opens the transaction; nothing is announced while FinTray is on screen.
+  const fintrayPush = services?.fintrayPush
+  useEffect(() => {
+    if (!fintrayPush || !isNativeApp() || !services?.db || loadError) return undefined
+    void fintrayPush.start({
+      open: (route) => {
+        if (LAYOUTS[layoutRef.current]?.id === 'classic') return // Classic has no FinTray page (the entry is on Profile in the new layouts)
+        setRouter((x) => navigate(x, 'fintray', paramFromRoute(route)))
+      },
+      onFintrayPage: () => currentRoute(routerRef.current).name === 'fintray' && typeof document !== 'undefined' && document.visibilityState === 'visible'
+    })
+    return () => fintrayPush.stop()
+  }, [fintrayPush, services?.db, loadError])
 
   useEffect(() => {
     const instEnv = browserInstallEnv()
@@ -369,7 +385,7 @@ export function App(props: AppProps = {}): ReactElement {
     const Screen = built.screens[route]
     const title = route === 'settings' && cur.param ? plainText(settingsPageLabel(cur.param)) : TITLES[route]
     const screenProps: ScreenProps = {
-      db, now, param: cur.param, onNavigate: (r, p) => setRouter((x) => navigate(x, r, p)), onChanged: services?.onDataChanged, refreshPriceRights: services?.refreshPriceRights, payments: services?.payments, profile: { version: VERSION, engine: services?.syncEngine ?? null },
+      db, now, param: cur.param, onNavigate: (r, p) => setRouter((x) => navigate(x, r, p)), onChanged: services?.onDataChanged, refreshPriceRights: services?.refreshPriceRights, payments: services?.payments, fintrayPush: services?.fintrayPush, profile: { version: VERSION, engine: services?.syncEngine ?? null },
       onBack: () => setRouter((r) => goBack(r)), dashboard: { view, error: loadError },
       justSaved: route === 'billview' && savedId !== null && savedId === cur.param, onSavedDone: () => setSavedId(null)
     }

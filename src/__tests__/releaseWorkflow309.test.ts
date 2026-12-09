@@ -99,7 +99,7 @@ describe('release.yml (Phase 309)', () => {
   it('no secret in plain text and none echoed', () => {
     const j = job('android')
     const uses = [...wf.matchAll(/\$\{\{\s*secrets\.([A-Z0-9_]+)\s*\}\}/g)].map((m) => m[1])
-    expect(new Set(uses)).toEqual(new Set(['GITHUB_TOKEN', 'ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']))
+    expect(new Set(uses)).toEqual(new Set(['GITHUB_TOKEN', 'GOOGLE_SERVICES_JSON', 'ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD']))
     // every secret reference is the value of an env: entry, never inside a run: script or a command line
     for (const line of wf.split('\n')) if (line.includes('secrets.')) expect(line).toMatch(/^\s+[A-Z0-9_]+: \$\{\{ secrets\.[A-Z0-9_]+ \}\}$/)
     // no step prints a secret variable

@@ -67,6 +67,8 @@ export interface PhoneSyncEngineDeps {
   storage?: () => Promise<StorageEstimate>
   progress?: (p: SyncProgress) => void
   onChanged?: (kind: string, recId: string) => void
+  /** Phase 326: FinTray transactions pulled (see `PhonePullDeps.onFintrayPulled`). */
+  onFintrayPulled?: (txnIds: string[], firstPull: boolean) => Promise<void> | void
   onMode?: (mode: DeliveryMode) => void
   revisionCap?: number
   /** Phase 255: after every push run (each sync cycle); the runtime re-reads the Price List rights from here. */
@@ -119,7 +121,7 @@ export function createPhoneSyncEngine(deps: PhoneSyncEngineDeps): PhoneSyncEngin
 
   const timers = { setTimer: deps.setTimer, clearTimer: deps.clearTimer, now: deps.now }
   const push = createPhonePushWorker({ db, connect: deps.connect, appVer: deps.appVer, progress: deps.progress, revisionCap: deps.revisionCap, onRun: deps.onPushRun }, timers)
-  const pull = createPhonePullWorker({ db, connect: deps.connect, appVer: deps.appVer, newId, isOpen: deps.isOpen, progress: deps.progress, onChanged: deps.onChanged, revisionCap: deps.revisionCap }, { ...timers, pollMs: deps.pollMs })
+  const pull = createPhonePullWorker({ db, connect: deps.connect, appVer: deps.appVer, newId, isOpen: deps.isOpen, progress: deps.progress, onChanged: deps.onChanged, onFintrayPulled: deps.onFintrayPulled, revisionCap: deps.revisionCap }, { ...timers, pollMs: deps.pollMs })
   const doorbell = createPhoneDoorbell(
     { connect: async () => { const c = await deps.connect(); return { port: c.port } }, orgId: () => orgId, kick: () => { pull.kick(); try { deps.onRing?.() } catch { /* a listener never breaks the doorbell */ } }, onMode: deps.onMode },
     timers

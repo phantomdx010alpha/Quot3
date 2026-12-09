@@ -86,6 +86,12 @@ export interface PhoneSharedPort extends PhoneSyncPort {
   push(a: PhoneBranchScope & { items: PhonePushItem[] }): Promise<PhonePushResult[]>
   /** Records with `serverSeq > afterSeq`, in order. Deletes nothing on the server. */
   pull(a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult>
+  /** Phase 325 (M27-9): FinTray records, served only to a seat with `seeFintray` (`qt_fintray_pull`, own cursor). Optional: a port without it never pulls FinTray. A refusal throws (`Q3P03`, `fintray_not_allowed`). */
+  fintrayPull?(a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult>
+  /** Phase 326 (M27-13): register / refresh this phone's push token (`qt_push_token_set`; SQL 26). Needs `seeFintray` (else `fintray_not_allowed`); a project without file 26 throws `not_installed`. The token is never logged or kept on the phone. */
+  pushTokenSet?(a: { license: string; token: string; deviceLabel?: string; appVer?: string }): Promise<void>
+  /** Phase 326: remove one of this seat's own tokens (`qt_push_token_delete`); works even when the right is already off. */
+  pushTokenDelete?(a: { license: string; token: string }): Promise<void>
   /** The data-less doorbell: `onRing` = "something changed, pull now"; `onLive(false)` = the socket is down (the 60 s poll covers). Returns an unsubscribe. */
   subscribeDoorbell(a: { orgId: string }, onRing: () => void, onLive?: (live: boolean) => void): () => void
 }

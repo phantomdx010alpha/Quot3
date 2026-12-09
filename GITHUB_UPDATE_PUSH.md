@@ -442,3 +442,64 @@ git push origin v0.1.68
 | About says "Not updated: this phone holds newer data than that version can read" | The manifest's `schemaMax` is lower than the phone's database. Ship a higher version; never roll the data backwards |
 
 **Not verified (real phone / real GitHub run needed):** everything in this section and in `docs/M26_OWNER_CHECKLIST.md`. Claude never wrote any of it as "verified".
+
+## 14. Milestone 27 (Phases 314-328; contract frozen 2026-12-07)
+
+Contract: `API_CONTRACTS.md` "Milestone 27". Owner steps: `docs/M27_OWNER_CHECKLIST.md`. Each phase is pushed with the plain steps only (extract the changed-files zip, `git add .`, `git commit`, `git push origin main`, NO tag) except the releases named below.
+
+## 14a. RELEASE C = 0.1.69 [A] (built in Phase 315, 2026-12-08): the LAST app file you install by hand
+
+**Read this plainly: this APK must be installed BY HAND, once.** It adds the parts of the Android app that cannot be updated over the air (notifications, the "Install update" helper). The installed 0.1.66-0.1.68 apps cannot fetch it themselves; they will show "A new app file is needed" and the link. After this one, later releases download the new app file by themselves (Phase 316) and you only tap Install.
+
+**Phase 315 did NOT bump the version** (the standing rule of this project: only the gate phase bumps). So `package.json` still says 0.1.68 and `app-native.json` says `{ "nativeSince": 168 }`. To cut RELEASE C you do these two things in the same commit, BEFORE tagging (the workflow stops loudly if you forget either):
+1. VS Code terminal: `npm version 0.1.69 --no-git-tag-version` (changes `package.json` and `package-lock.json`).
+2. Open `app-native.json` and change `168` to `169`.
+
+Then, once you have done Part A of `docs/M27_OWNER_CHECKLIST.md` (the Firebase file as the GitHub secret `GOOGLE_SERVICES_JSON`; without it the APK still builds, just WITHOUT push, and the Actions log says so):
+
+```powershell
+git add .
+git commit -m "Release 0.1.69: native bundle (notifications, app-file installer)"
+git push origin main
+git tag v0.1.69
+git push origin v0.1.69
+```
+
+Check: Actions > **Release** all green (the `android` job has one new step "Write google-services.json from the secret"); Releases > `v0.1.69` has the six files. Install `Quot3-0.1.69.apk` on the phone over the old app (same keystore, no uninstall). Open it once. Then tick Part B of the checklist. Nothing about this APK was built, installed or run from the sandbox.
+
+If a push-less build is fine for now, skip the secret: everything else works, and a later APK (needs another hand install) adds push. Tell Claude BEFORE Phase 326 if you did.
+
+## 14b. Automatic app-file download (built in Phase 316, 2026-12-08): what to expect
+
+Phase 316 changed no native file and no version. It ships as a normal web update, like any other, and it does nothing until a LATER release needs a new app file (`minNative` above the installed app). From then on the app does this by itself:
+1. It finds the new `Quot3-X.Y.Z.apk` in the release manifest and downloads it to its own private folder (Wi-Fi only unless you switch on "Also use mobile data"). It checks the size and SHA-256, then shows "Quot3 X.Y.Z is ready - tap to install" on the About page and, if you allowed notifications, as a notification.
+2. **You always tap Install.** Android's own installer screen opens and asks you again. Nothing is ever installed silently.
+3. The first time, Android asks you to allow "Install unknown apps" for Quot3; the app explains this and opens that screen. Allow it once.
+4. Settings (About page, in the app only): "Download updates automatically" (on by default) and "Also use mobile data" (off by default).
+
+What the release workflow now does: the manifest step also hashes `Quot3-X.Y.Z.apk` (`--apk`) and writes `apkSha256`, `apkSize`, `apkVersionCode` into `quot3-web.json` (still format 1, so installed apps keep working). No new secret, no new step. The first release that carries these fields is the first one an app can auto-download.
+
+NOT verified (needs a real phone and two real releases): the download from GitHub (redirects, resume), the SHA check on the real file, the install screen, the notification, the "Install unknown apps" screen. Not built: a periodic background check about every 12 h (it needs a native job, and no native change is allowed after RELEASE C); the app checks when it starts, 45 s later, every 6 h while open, when it comes back to the front, and on the "Check for updates" button.
+
+Push (no tag needed for this phase): extract the changed-files zip over the repo folder, then `git add .`, `git commit -m "Phase 316: automatic app-file download"`, `git push origin main`.
+
+## 14c. RELEASE 0.1.78 [A] (Phase 327, 2026-12-09): the Milestone 27 gate. Exact steps for the owner
+
+**Phase 327 added no feature.** It reconciled the docs, ran the named tests of Phases 314-326 (see `PHASE_STATUS.md`), fixed two stale tests and set the version to **0.1.78** and `app-native.json` to `{ "nativeSince": 169 }`. Versions 0.1.69-0.1.77 were never tagged, so this one release carries everything: FinTray on the exe, sharing, the permission, the phone pages, notifications, the automatic app-file download, and the native bundle of 14a. Nothing was run on GitHub, on Windows or on a phone from the sandbox.
+
+**Read this plainly (same as 14a): the APK of this release must be installed BY HAND, once**, over the old app (same keystore, no uninstall). Installed 0.1.66-0.1.68 apps will show "A new app file is needed". After it, later releases download the app file by themselves and you tap Install.
+
+**Before you tag:** do Part A of `docs/M27_OWNER_CHECKLIST.md` (Firebase file as the GitHub secret `GOOGLE_SERVICES_JSON`; without it the APK builds WITHOUT push and the Actions log says so), and run the SQL files `24`, `25`, `26` in this order in each company Supabase project (`docs/SUPABASE_MIGRATIONS.md`), or sharing and push will not work (everything else does).
+
+```powershell
+# extract the changed-files zip over the repo folder, then:
+git add .
+git commit -m "Phase 327: Milestone 27 QA gate, version 0.1.78"
+git push origin main
+git tag v0.1.78
+git push origin v0.1.78
+```
+
+Check: Actions > **Release**: `release-notes`, `desktop`, `android` green. Releases > `v0.1.78` lists six files: `Quot3-Setup-0.1.78.exe`, its `.blockmap`, `latest.yml`, `Quot3-0.1.78.apk`, `quot3-web-0.1.78.zip`, `quot3-web.json`. Install the exe on each PC, the APK on the phone, then work through Parts B-F of `docs/M27_OWNER_CHECKLIST.md` and tell Claude what failed (Phase 328).
+
+If you would rather not release yet, push WITHOUT the tag: nothing changes for anyone.

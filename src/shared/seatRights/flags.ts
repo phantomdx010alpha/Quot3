@@ -5,7 +5,9 @@
  * Presets Staff / Viewer are [A] proposals (M25-12 #8); the owner can change any seat's flags in the desktop panel.
  */
 export const SEAT_RIGHT_FLAGS = [
-  'seeAddress', 'seeContact', 'seePriceList', 'seeSales', 'seePayments', 'shareBills', 'exportData', 'deleteBills', 'editOldBills', 'editCustomers', 'editPayments'
+  'seeAddress', 'seeContact', 'seePriceList', 'seeSales', 'seePayments', 'shareBills', 'exportData', 'deleteBills', 'editOldBills', 'editCustomers', 'editPayments',
+  /** Phase 324 (M27-7): the 12th flag. Phones only; ALSO enforced by the server's FinTray pull filter (SQL 24 / 25). Default OFF for every seat but 1. */
+  'seeFintray'
 ] as const
 export type SeatFlag = (typeof SEAT_RIGHT_FLAGS)[number]
 export type SeatFlags = Record<SeatFlag, boolean>
@@ -22,7 +24,8 @@ export const SEAT_RIGHT_LABELS: Readonly<Record<SeatFlag, string>> = {
   deleteBills: 'Delete bills',
   editOldBills: 'Change bills dated before today',
   editCustomers: 'Add, change or merge customers',
-  editPayments: 'Change the Payments list'
+  editPayments: 'Change the Payments list',
+  seeFintray: 'See FinTray (bank alerts)'
 }
 
 /** What the phone does when the flag is OFF (one line each; the panel shows it as the toggle's help text). */
@@ -37,7 +40,8 @@ export const SEAT_RIGHT_OFF_EFFECT: Readonly<Record<SeatFlag, string>> = {
   deleteBills: 'Cannot delete bills.',
   editOldBills: 'Bills dated before today are view only.',
   editCustomers: 'Customers are view only.',
-  editPayments: 'Cannot save changes to the Payments list.'
+  editPayments: 'Cannot save changes to the Payments list.',
+  seeFintray: 'No FinTray on the phone, and this seat cannot share FinTray from its PC.'
 }
 
 /** "needs See customer addresses" - the short refusal wording (the Price List uses "needs Overwrite"). */
@@ -46,12 +50,12 @@ export const seatNeedsWords = (flags: readonly SeatFlag[]): string => flags.map(
 
 /** The honest-limit sentence shown in the desktop panel and Settings. Never softened, never says "secure". */
 export const SEAT_RIGHTS_HONEST_LIMIT =
-  'These rights hide and block things in the app only. The records still sit on the phone, and a shared image or PDF still carries the customer address and phone, so a technical person holding the phone could read them.'
+  'These rights hide and block things in the app only. The records still sit on the phone, and a shared image or PDF still carries the customer address and phone, so a technical person holding the phone could read them. FinTray records are only sent to a seat that has the FinTray right; a seat without it does not receive them from the server. A phone that had the right keeps what it already downloaded until it next syncs, then removes it.'
 
 export const ALL_SEAT_RIGHTS: Readonly<SeatFlags> = Object.freeze(Object.fromEntries(SEAT_RIGHT_FLAGS.map((f) => [f, true])) as SeatFlags)
 export const NO_SEAT_RIGHTS: Readonly<SeatFlags> = Object.freeze(Object.fromEntries(SEAT_RIGHT_FLAGS.map((f) => [f, false])) as SeatFlags)
 
-/** Stored / received flags -> all eleven keys, each a real boolean (anything but a real `true` is false; unknown keys dropped; non-object = all false). */
+/** Stored / received flags -> all twelve keys, each a real boolean (anything but a real `true` is false; unknown keys dropped; non-object = all false). */
 export function normalizeSeatFlags(raw: unknown): SeatFlags {
   const r = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   const out = {} as SeatFlags
@@ -90,9 +94,10 @@ export interface EffectiveRightsInput {
 /** The table of M25-4, exactly. Pure; never throws. */
 export function effectiveRights(i: EffectiveRightsInput): SeatFlags {
   if (i.seatNo === 1) return { ...ALL_SEAT_RIGHTS }
-  if (!i.linked) return { ...ALL_SEAT_RIGHTS }
-  // An old company project: everything, except the bank details which stay seat 1 only (M25-12 #3).
-  if (i.serverKnows === 'no') return { ...ALL_SEAT_RIGHTS, editPayments: false }
+  // Phase 324 (M27-7 / C7): FinTray is OFF here too, so a phone that is not linked or whose server has no SQL 24 / 25 never gets FinTray.
+  if (!i.linked) return { ...ALL_SEAT_RIGHTS, seeFintray: false }
+  // An old company project: everything, except the bank details and FinTray which stay seat 1 only (M25-12 #3, M27-7).
+  if (i.serverKnows === 'no') return { ...ALL_SEAT_RIGHTS, editPayments: false, seeFintray: false }
   if (i.serverKnows === 'yes' && i.configured === true) return normalizeSeatFlags(i.granted)
   return { ...PRESETS.Staff }
 }

@@ -10,6 +10,9 @@ const config: CapacitorConfig = {
   android: { path: 'android', allowMixedContent: false },
   server: { androidScheme: 'https', hostname: 'localhost' },
   plugins: {
+    // Phase 315 (M27-13): a push that arrives while the app is open is handled by the app itself (no system banner).
+    PushNotifications: { presentationOptions: [] },
+    LocalNotifications: { smallIcon: 'ic_stat_quot3' },
     CapacitorUpdater: {
       autoUpdate: false,
       resetWhenUpdate: true,

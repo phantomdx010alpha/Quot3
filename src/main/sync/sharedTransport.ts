@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import { isFintrayKind, type FintrayKind } from '../../shared/fintray/syncRecords'
 import { z } from 'zod'
 import { flagsToStore, effectiveFlags, missingFlags, normalizeFlags, permRecordFromPayload, requiredFlags, type PermFlags, type PriceKind } from '../../shared/pricelist/perms'
 import { SEAT_RIGHT_FLAGS, ALL_SEAT_RIGHTS, normalizeSeatFlags, seatFlagsToStore, type SeatFlags, type SeatRightsAnswer, type SeatRightsRow } from '../../shared/seatRights'
@@ -17,7 +18,7 @@ import { SHARED_MESSAGES, SHARED_SQLSTATE_KIND, classifySharedFailure, normalize
  * The v1 transport (`transport.ts`, encrypted postbox) is untouched and stays dormant until Phase 142 removes it.
  */
 
-export type SharedKind = 'bill' | 'party' | 'party_merge' | 'item_rule' | 'price_tier' | 'price_category' | 'price_tab' | 'price_row'
+export type SharedKind = 'bill' | 'party' | 'party_merge' | 'item_rule' | 'price_tier' | 'price_category' | 'price_tab' | 'price_row' | FintrayKind
 export const SHARED_KINDS: readonly SharedKind[] = ['bill', 'party', 'party_merge', 'item_rule', 'price_tier', 'price_category', 'price_tab', 'price_row']
 export const SHARED_PUSH_MAX_ITEMS = 200
 export const SHARED_PULL_MAX_ITEMS = 200
@@ -89,6 +90,8 @@ export interface PulledRecord {
   fromBranch: string | null
 }
 export interface PullResult { items: PulledRecord[]; hasMore: boolean; serverTime: string }
+/** Phase 323: FinTray records have their own pull (`qt_fintray_pull`, own cursor), served only to an allowed seat (`Q3P03`). */
+export interface FintrayPullCalls { fintrayPull(a: PullArgs): Promise<PullResult> }
 
 /** Phase 171: theme sharing (supabase/sql/17_themes.sql). Implemented by `SupabaseSharedTransport` only; the in-memory / flaky transports do not have them. */
 export interface ThemePushItem { themeId: string; payload: Record<string, unknown>; payloadHash: string; schemaVer: number; minReaderVer: number; appVer: string; editedAt: string }
@@ -114,6 +117,13 @@ export interface SeatRightsCalls {
   seatRightsGet(a: LicenseArgs): Promise<SeatRightsAnswer>
   seatRightsList(a: LicenseArgs): Promise<SeatRightsRow[]>
   seatRightsSet(a: LicenseArgs & { seatNo: number; flags: SeatFlags }): Promise<SeatRightsAnswer>
+}
+
+/** Phase 326 (M27-9, M27-13): push tokens of the seats that may see FinTray (supabase/sql/26_fintray_push.sql). `list` / `prune` need `seeFintray` for the caller's seat
+ *  (else `fintray_not_allowed`, code `Q3P03`); a project without file 26 answers `not_installed`. A token is never logged. */
+export interface PushTokenCalls {
+  pushTokenList(a: LicenseArgs): Promise<Array<{ token: string; seatNo: number }>>
+  pushTokenPrune(a: LicenseArgs & { tokens: string[] }): Promise<void>
 }
 
 /** Phase 243: the shared Price List activity log. Both calls are seat 1 only (else `seat1_only`, code `Q3P02`). Newest first; `beforeId` pages. */
@@ -413,8 +423,8 @@ export class InMemorySharedServer {
   // ---- Phase 286: phone rights (mirrors supabase/sql/23_seat_rights.sql) -------------------------------------------------
   /** Test control: a project that has not run SQL 23 (false) answers every rights call with `not_installed`. */
   setRightsInstalled(orgId: string, installed: boolean): void { this.mustOrg(orgId).rightsInstalled = installed }
-  /** Test control: what the migration does: every existing seat gets a row with every right. */
-  seedSeatRights(orgId: string): void { for (const u of this.users.values()) if (u.orgId === orgId) this.mustOrg(orgId).seatRights.set(u.seatNo, { ...ALL_SEAT_RIGHTS }) }
+  /** Test control: what the migration does: every existing seat gets a row with the eleven phone rights (SQL 23 never wrote `seeFintray`, so it is OFF). */
+  seedSeatRights(orgId: string): void { for (const u of this.users.values()) if (u.orgId === orgId) this.mustOrg(orgId).seatRights.set(u.seatNo, { ...ALL_SEAT_RIGHTS, seeFintray: false }) }
   /** Test control: store a seat's flags directly (what seat 1's `qt_seat_rights_set` stores). */
   setSeatRights(orgId: string, seatNo: number, flags: Partial<SeatFlags>): void { this.mustOrg(orgId).seatRights.set(seatNo, seatFlagsToStore(seatNo, flags)) }
   private rightsOf(org: Org, seatNo: number): { flags: SeatFlags; configured: boolean } {
@@ -558,7 +568,7 @@ export class InMemorySharedServer {
       const it = raw as Partial<PushItem> | null
       if (!it || typeof it !== 'object') throw err('invalid_input')
       const edited = typeof it.editedAt === 'string' ? Date.parse(it.editedAt) : NaN
-      if (!it.kind || !SHARED_KINDS.includes(it.kind) || !isUuid(it.recId) || !Number.isInteger(it.baseVersion) || (it.baseVersion as number) < 0 ||
+      if (!it.kind || !(SHARED_KINDS.includes(it.kind) || isFintrayKind(it.kind)) || (isFintrayKind(it.kind) && it.deleted === true) || !isUuid(it.recId) || !Number.isInteger(it.baseVersion) || (it.baseVersion as number) < 0 ||
           !it.payload || typeof it.payload !== 'object' || Array.isArray(it.payload) ||
           typeof it.payloadHash !== 'string' || it.payloadHash.length < 8 || it.payloadHash.length > 128 ||
           !Number.isInteger(it.schemaVer ?? 1) || (it.schemaVer ?? 1) < 1 || !Number.isInteger(it.minReaderVer ?? 1) || (it.minReaderVer ?? 1) < 1 ||
@@ -579,6 +589,9 @@ export class InMemorySharedServer {
         const need = requiredFlags(row ? permRecordFromPayload(it.kind, row.payload, row.deleted) : null, permRecordFromPayload(it.kind, it.payload, it.deleted === true))
         const missing = missingFlags(seatFlags, need)
         if (missing.length > 0) { results.push({ kind: it.kind, recId: it.recId, outcome: 'refused', code: 'Q3P01', missing, version: 0, serverSeq: 0 }); continue }
+      }
+      if (isFintrayKind(it.kind) && !this.fintrayAllowed(org.orgId, seatNo) && !(row && row.payloadHash === it.payloadHash)) {
+        results.push({ kind: it.kind, recId: it.recId, outcome: 'refused', code: 'Q3P03', missing: ['seeFintray'], version: 0, serverSeq: 0 }); continue
       }
       const next = (over: Partial<InMemoryRecord>): InMemoryRecord => ({
         kind: it.kind, recId: it.recId, version: 1, serverSeq: ++this.seq, deleted: it.deleted === true, payload: it.payload, payloadHash: it.payloadHash,
@@ -624,7 +637,58 @@ export class InMemorySharedServer {
     return results
   }
 
-  rpcPull(uid: string | null, a: PullArgs): PullResult {
+  /** Seat numbers other than 1 that may use FinTray sharing (test control; SQL 25 stores the real flag). */
+  private readonly fintraySeats = new Set<string>()
+  /** Test control: false = a project that has not run SQL 24. */
+  fintrayInstalled = true
+  setFintrayAllowed(orgId: string, seatNo: number, allowed: boolean): void { if (allowed) this.fintraySeats.add(`${orgId}:${seatNo}`); else this.fintraySeats.delete(`${orgId}:${seatNo}`) }
+  /** Seat 1; a seat set by the test control; or a seat whose STORED phone-rights row has `seeFintray` = true (what `qt_fintray_allowed` reads, SQL 24 / 25). */
+  private fintrayAllowed(orgId: string, seatNo: number): boolean { return seatNo === 1 || this.fintraySeats.has(`${orgId}:${seatNo}`) || this.orgs.get(orgId)?.seatRights.get(seatNo)?.seeFintray === true }
+
+  /** Phase 326: test control + the four SQL-26 behaviours (token rows per org; `pushTokensInstalled` = false answers `not_installed`). */
+  pushTokensInstalled = true
+  readonly pushTokenRows = new Map<string, Array<{ seatNo: number; token: string }>>()
+  private pushOrg(uid: string | null, a: LicenseArgs): Org {
+    if (!this.pushTokensInstalled) throw err('not_installed')
+    return this.rightsOrg(uid, a)
+  }
+  rpcPushTokenSet(uid: string | null, a: LicenseArgs & { token: string }): void {
+    const org = this.pushOrg(uid, a)
+    const seat = this.seatNoOf(uid)
+    const rows = this.pushTokenRows.get(org.orgId) ?? []
+    if (!this.fintrayAllowed(org.orgId, seat)) { this.pushTokenRows.set(org.orgId, rows.filter((r) => r.seatNo !== seat)); throw err('fintray_not_allowed') }
+    if (a.token.length < 20) throw err('invalid_input')
+    const next = rows.filter((r) => !(r.seatNo === seat && r.token === a.token))
+    next.push({ seatNo: seat, token: a.token })
+    const mine = next.filter((r) => r.seatNo === seat)
+    this.pushTokenRows.set(org.orgId, mine.length > 5 ? next.filter((r) => r.seatNo !== seat || mine.slice(-5).includes(r)) : next)
+  }
+  rpcPushTokenDelete(uid: string | null, a: LicenseArgs & { token: string }): void {
+    const org = this.pushOrg(uid, a)
+    const seat = this.seatNoOf(uid)
+    this.pushTokenRows.set(org.orgId, (this.pushTokenRows.get(org.orgId) ?? []).filter((r) => !(r.seatNo === seat && r.token === a.token)))
+  }
+  rpcPushTokenList(uid: string | null, a: LicenseArgs): Array<{ token: string; seatNo: number }> {
+    const org = this.pushOrg(uid, a)
+    if (!this.fintrayAllowed(org.orgId, this.seatNoOf(uid))) throw err('fintray_not_allowed')
+    return (this.pushTokenRows.get(org.orgId) ?? []).filter((r) => this.fintrayAllowed(org.orgId, r.seatNo)).slice(0, 200).map((r) => ({ token: r.token, seatNo: r.seatNo }))
+  }
+  rpcPushTokenPrune(uid: string | null, a: LicenseArgs & { tokens: string[] }): void {
+    const org = this.pushOrg(uid, a)
+    if (!this.fintrayAllowed(org.orgId, this.seatNoOf(uid))) throw err('fintray_not_allowed')
+    if (a.tokens.length > 100) throw err('invalid_input')
+    this.pushTokenRows.set(org.orgId, (this.pushTokenRows.get(org.orgId) ?? []).filter((r) => !a.tokens.includes(r.token)))
+  }
+
+  rpcFintrayPull(uid: string | null, a: PullArgs): PullResult {
+    this.gate()
+    if (!this.fintrayInstalled) throw err('not_installed')
+    const org = this.memberOrg(uid, a.license, a.branchId)
+    if (!this.fintrayAllowed(org.orgId, this.seatNoOf(uid))) throw err('fintray_not_allowed')
+    return this.rpcPull(uid, a, true)
+  }
+
+  rpcPull(uid: string | null, a: PullArgs, fintray = false): PullResult {
     this.gate()
     const org = this.memberOrg(uid, a.license, a.branchId)
     const limit = a.limit ?? SHARED_PULL_MAX_ITEMS
@@ -632,7 +696,7 @@ export class InMemorySharedServer {
     const items: PulledRecord[] = []
     let bytes = 0
     let hasMore = false
-    for (const r of this.records(org.orgId).filter((x) => x.serverSeq > a.afterSeq)) {
+    for (const r of this.records(org.orgId).filter((x) => x.serverSeq > a.afterSeq && isFintrayKind(x.kind) === fintray)) {
       const size = byteLength(r.payload)
       if (items.length >= limit || (items.length > 0 && bytes + size > SHARED_PULL_MAX_BYTES)) { hasMore = true; break }
       items.push({ kind: r.kind, recId: r.recId, version: r.version, serverSeq: r.serverSeq, deleted: r.deleted, payload: r.payload, payloadHash: r.payloadHash, schemaVer: r.schemaVer, minReaderVer: r.minReaderVer, appVer: r.appVer, editedAt: r.editedAt, fromBranch: r.fromBranch })
@@ -646,7 +710,7 @@ export class InMemorySharedServer {
 export interface InMemorySharedTransportOptions { /** Stops a test hanging: nothing is async here, so unused unless a wrapper delays. */ label?: string }
 
 /** One computer talking to an `InMemorySharedServer`. Several instances on one server = several branches. */
-export class InMemorySharedTransport implements SharedStoreTransport, PriceRightsCalls, SeatRightsCalls, PriceLogCalls {
+export class InMemorySharedTransport implements SharedStoreTransport, FintrayPullCalls, PushTokenCalls, PriceRightsCalls, SeatRightsCalls, PriceLogCalls {
   private session: SharedSession | null = null
   private readonly listeners = new Set<(s: SharedSession) => void>()
 
@@ -693,6 +757,12 @@ export class InMemorySharedTransport implements SharedStoreTransport, PriceRight
   manifest = (a: ManifestArgs): Promise<ManifestRow[]> => this.run((uid) => this.server.rpcManifest(uid, a))
   push = (a: PushArgs): Promise<PushResultItem[]> => this.run((uid) => this.server.rpcPush(uid, a))
   pull = (a: PullArgs): Promise<PullResult> => this.run((uid) => this.server.rpcPull(uid, a))
+  fintrayPull = (a: PullArgs): Promise<PullResult> => this.run((uid) => this.server.rpcFintrayPull(uid, a))
+  pushTokenList = (a: LicenseArgs): Promise<Array<{ token: string; seatNo: number }>> => this.run((uid) => this.server.rpcPushTokenList(uid, a))
+  /** Phase 326: the phone-side calls (a phone port in tests is this class). */
+  pushTokenSet = (a: LicenseArgs & { token: string; deviceLabel?: string; appVer?: string }): Promise<void> => this.run((uid) => this.server.rpcPushTokenSet(uid, a))
+  pushTokenDelete = (a: LicenseArgs & { token: string }): Promise<void> => this.run((uid) => this.server.rpcPushTokenDelete(uid, a))
+  pushTokenPrune = (a: LicenseArgs & { tokens: string[] }): Promise<void> => this.run((uid) => this.server.rpcPushTokenPrune(uid, a))
   pricePermsGet = (a: LicenseArgs): Promise<PriceSeatRights> => this.run((uid) => this.server.rpcPricePermsGet(uid, a))
   pricePermsList = (a: LicenseArgs): Promise<PriceSeatRow[]> => this.run((uid) => this.server.rpcPricePermsList(uid, a))
   pricePermsSet = (a: LicenseArgs & { seatNo: number; flags: PermFlags }): Promise<PriceSeatRights> => this.run((uid) => this.server.rpcPricePermsSet(uid, a))
@@ -763,7 +833,7 @@ const iso = z.string().min(1)
 const branchWire = z.object({ branch_id: uuid, name: z.string(), po_prefix: z.string() })
 const activateWire = z.object({ org_id: uuid, seat_no: z.number().int(), server_time: iso, max_server_seq: z.number().int().nonnegative(), branches: z.array(branchWire) })
 const branchInfoWire = branchWire.extend({ device_name: z.string().nullable().optional(), last_seen_at: z.string().nullable().optional() })
-const kindWire = z.enum(['bill', 'party', 'party_merge', 'item_rule', 'price_tier', 'price_category', 'price_tab', 'price_row'])
+const kindWire = z.enum(['bill', 'party', 'party_merge', 'item_rule', 'price_tier', 'price_category', 'price_tab', 'price_row', 'fintray_txn', 'fintray_meta'])
 const manifestWire = z.array(z.object({ rec_id: uuid, version: z.number().int(), payload_hash: z.string(), server_seq: z.number().int(), deleted: z.boolean() }))
 const pushWire = z.array(z.object({
   kind: kindWire, rec_id: uuid, outcome: z.enum(['accepted', 'noop', 'won', 'lost', 'refused']), version: z.number().int(), server_seq: z.number().int(),
@@ -778,6 +848,7 @@ const priceLogWire = z.array(z.object({
 }))
 const priceListWire = z.array(z.object({ seat_no: z.number().int(), branch_name: z.string().nullable().optional(), flags: permFlagsWire, updated_at: z.string().nullable().optional() }))
 const seatFlagsWire = z.record(z.string(), z.unknown()).transform((o) => normalizeSeatFlags(o))
+const pushTokenListWire = z.array(z.object({ token: z.string().min(1).max(4096), seat_no: z.number().int() })).max(200)
 const seatRightsGetWire = z.object({ seat_no: z.number().int(), flags: seatFlagsWire, configured: z.boolean() })
 const seatRightsListWire = z.array(z.object({ seat_no: z.number().int(), branch_name: z.string().nullable().optional(), flags: seatFlagsWire, configured: z.boolean(), updated_at: z.string().nullable().optional() }))
 const pulledWire = z.object({
@@ -803,7 +874,7 @@ const renameWire = z.object({ branch_id: uuid, name: z.string() })
 const TRANSIENT: ReadonlySet<SharedErrorKind> = new Set(['offline', 'timeout', 'server'])
 const NETWORK_RE = /fetch failed|failed to fetch|network|enotfound|econnrefused|econnreset|etimedout|eai_again|socket|getaddrinfo/i
 
-export class SupabaseSharedTransport implements SharedStoreTransport, ThemeShareCalls, PriceRightsCalls, SeatRightsCalls, PriceLogCalls {
+export class SupabaseSharedTransport implements SharedStoreTransport, FintrayPullCalls, PushTokenCalls, ThemeShareCalls, PriceRightsCalls, SeatRightsCalls, PriceLogCalls {
   private client: SupabaseLike | null = null
   private session: SharedSession | null = null
   private readonly listeners = new Set<(s: SharedSession) => void>()
@@ -1005,8 +1076,18 @@ export class SupabaseSharedTransport implements SharedStoreTransport, ThemeShare
     return { seatNo: d.seat_no, flags: d.flags }
   }
 
-  async pull(a: PullArgs): Promise<PullResult> {
-    const d = this.parse(pulledWire, await this.rpc('sn_pull', { p_license: a.license, p_branch_id: a.branchId, p_after_seq: a.afterSeq, p_limit: a.limit ?? SHARED_PULL_MAX_ITEMS }))
+  pull(a: PullArgs): Promise<PullResult> { return this.pullVia('sn_pull', a) }
+  fintrayPull(a: PullArgs): Promise<PullResult> { return this.pullVia('qt_fintray_pull', a) }
+
+  /** Phase 326 (M27-9): SQL 26. Never run against a real Supabase from the sandbox. */
+  async pushTokenList(a: LicenseArgs): Promise<Array<{ token: string; seatNo: number }>> {
+    const d = this.parse(pushTokenListWire, await this.rpc('qt_push_token_list', { p_license: a.license }))
+    return d.map((r) => ({ token: r.token, seatNo: r.seat_no }))
+  }
+  async pushTokenPrune(a: LicenseArgs & { tokens: string[] }): Promise<void> { await this.rpc('qt_push_token_prune', { p_license: a.license, p_tokens: a.tokens }) }
+
+  private async pullVia(fn: 'sn_pull' | 'qt_fintray_pull', a: PullArgs): Promise<PullResult> {
+    const d = this.parse(pulledWire, await this.rpc(fn, { p_license: a.license, p_branch_id: a.branchId, p_after_seq: a.afterSeq, p_limit: a.limit ?? SHARED_PULL_MAX_ITEMS }))
     return {
       hasMore: d.has_more,
       serverTime: d.server_time,

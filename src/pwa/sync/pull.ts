@@ -4,6 +4,10 @@ import { PULL_KICK_DELAY_MS, PULL_MAX_PAGES_PER_RUN, SHARED_POLL_MS, SHARED_PULL
 import { type SharedBlock } from '../../shared/sync/push'
 import { getMetaValue } from '../data/metaRepo'
 import type { PhoneDb } from '../data/db'
+import { isFintrayKind } from '../../shared/fintray/syncRecords'
+import { readFintraySeq, writeFintraySeq, writeFintrayLastPullAt } from '../data/fintrayRepo'
+import { getSeatRightsSnapshot } from '../data/seatRights'
+import { toSyncFailure } from './errors'
 import { ensureClockOffset } from './clock'
 import { APPLY_STORES, applyRecord, type ApplyOutcome } from './applier'
 import { ingestTx, putAsideTx } from './aside'
@@ -31,7 +35,11 @@ export interface PhonePullDeps {
   newId: () => string
   /** The bill the editor has open (never overwritten). */
   isOpen?: (billId: string) => boolean
+  /** Phase 325: may this phone pull FinTray right now? Default = the live seat-rights answer (`seeFintray`). A phone that may not asks the server for nothing. */
+  fintrayAllowed?: () => boolean
   progress?: (p: SyncProgress) => void
+  /** Phase 326 (M27-13): after a FinTray page was applied: the ids of its `fintray_txn` records, and whether this run began with an empty FinTray cursor (then nothing is announced, only remembered). Errors are swallowed; the sync never fails because of a notification. */
+  onFintrayPulled?: (txnIds: string[], firstPull: boolean) => Promise<void> | void
   /** Told after a record was written, for the UI to refresh lists. */
   onChanged?: (kind: string, recId: string) => void
   revisionCap?: number
@@ -94,6 +102,7 @@ export function createPhonePullWorker(deps: PhonePullDeps, opts: PhoneWorkerOpti
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
   const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
   const { db } = deps
+  const fintrayOk = (): boolean => (deps.fintrayAllowed ?? (() => getSeatRightsSnapshot().flags.seeFintray === true))()
 
   let started = false
   let timer: unknown = null
@@ -201,6 +210,7 @@ export function createPhonePullWorker(deps: PhonePullDeps, opts: PhoneWorkerOpti
       for (const w of await listPullFails(db)) {
         const f = w.fail
         if (!f || typeof f !== 'object' || !f.raw) { await removePullFail(db, w.kind, w.recId); continue }
+        if (isFintrayKind(w.kind) && !fintrayOk()) { await removePullFail(db, w.kind, w.recId); continue } // the right is off: never apply FinTray data
         await handle(f.raw as RawRecord & { fromBranch?: string | null }, typeof f.payloadHash === 'string' ? f.payloadHash : '', { attempts: f.held ? 0 : f.attempts })
       }
 
@@ -221,6 +231,35 @@ export function createPhonePullWorker(deps: PhonePullDeps, opts: PhoneWorkerOpti
         seen += res.items.length
         tracker.advance(res.items.length, seen + (res.hasMore ? SHARED_PULL_PAGE_SIZE : 0))
         if (!res.hasMore) break
+      }
+      // 3. Phase 325 (M27-9): FinTray records, only when this seat has the right, own cursor `fintraySeq`, after the normal pull in the same round.
+      //    A refusal (`fintray_not_allowed`) or a project without SQL 24 (`not_installed`) is not a failure of the run: the phone simply has no FinTray.
+      if (fintrayOk() && port.fintrayPull) {
+        try {
+          const firstFintrayPull = (await readFintraySeq(db)) === 0
+          for (let page = 0; page < PULL_MAX_PAGES_PER_RUN; page++) {
+            const res = await port.fintrayPull({ license: creds.license, branchId: creds.branchId, afterSeq: await readFintraySeq(db), limit: SHARED_PULL_PAGE_SIZE })
+            r.pages++
+            if (res.items.length === 0) break
+            let top = await readFintraySeq(db)
+            const pulledTxn: string[] = []
+            for (const item of res.items) {
+              if (!isFintrayKind(item.kind)) continue // the FinTray call only ever answers FinTray kinds; anything else is ignored, never applied
+              if (!fintrayOk()) break // the right was removed while this page was being applied
+              await handle(toRaw(item), item.payloadHash, { attempts: 0 })
+              if (item.kind === 'fintray_txn' && !item.deleted) pulledTxn.push(item.recId)
+              if (item.serverSeq > top) top = item.serverSeq
+            }
+            if (!fintrayOk()) break
+            await writeFintraySeq(db, top)
+            await writeFintrayLastPullAt(db, now().toISOString())
+            if (pulledTxn.length > 0 && deps.onFintrayPulled) { try { await deps.onFintrayPulled(pulledTxn, firstFintrayPull) } catch { /* a notification problem never fails the sync */ } }
+            if (!res.hasMore) break
+          }
+        } catch (e) {
+          const k = (() => { try { return toSyncFailure(e).kind } catch { return null } })()
+          if (k !== 'fintray_not_allowed' && k !== 'not_installed') throw e
+        }
       }
       r.cursor = await readCursor(db)
       lastCursor = r.cursor

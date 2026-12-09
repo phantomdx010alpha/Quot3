@@ -126,9 +126,18 @@ import { dataLayout, ensureDataDirs, resolveDataDir } from './paths'
 import { isTrustedUrl } from './security'
 import { createMainWindow, installSessionSecurity } from './window'
 import { resolveAppIcon } from './appIcon'
-import { confirmCloseAction, readBackgroundSettings, secondInstanceAction, shouldStartHidden, windowAllClosedAction } from '../shared/background'
+import { confirmCloseAction, secondInstanceAction, shouldStartHidden, windowAllClosedAction } from '../shared/background'
 import { createBackgroundService, type BackgroundService } from './services/backgroundService'
 import { createElectronBackgroundPorts } from './services/backgroundElectron'
+import { openFintrayDb } from './fintray/db/open'
+import { createFintrayService, type FintrayService } from './fintray/service'
+import { createFintraySync, type FintraySync } from './fintray/sync'
+import { createPushSender, fetchHttpPort, type PushTokenStore } from './fintray/push'
+import type { PushTokenCalls } from './sync/sharedTransport'
+import { createFintrayConfigStore } from './fintray/settingsStore'
+import { createFintrayVault } from './fintray/vault'
+import { createAlertCardManager } from './fintray/alertCard'
+import { createElectronFintrayPorts } from './fintray/electronPorts'
 import { resolveRuntimePaths } from './runtimePaths'
 import { registerGameScheme, installGameHost } from './games/gameProtocolElectron'
 import { createGameCatalog } from './games/gameCatalog'
@@ -395,13 +404,19 @@ if (!app.requestSingleInstanceLock()) {
     const sharedAside = createAsideService({ repo: syncRecords, apply: createAsideApply({ applier: sharedApplier, records: syncRecords, offsetMs: sharedClockOffset }) })
     const connectShared = (): ReturnType<typeof sharedActivation.connect> => sharedActivation.connect()
     let rightsAuto: ((afterRefused: boolean) => void) | null = null // set once the rights service exists (Phase 255)
+    // Phase 323: set when FinTray starts (below). FinTray uses the SAME outbox, push worker and pull round as everything else.
+    let fintraySync: FintraySync | null = null
     const pushV2 = createPushWorkerV2({
+      fintray: {
+        encode: (id, o) => { if (!fintraySync) throw new Error('FinTray is not running.'); return fintraySync.encode(id, o) },
+        sent: (id, seq) => fintraySync?.sent(id, seq), refused: (k, id) => fintraySync?.refused(k, id)
+      },
       outbox: outbox.repo, bills: billRepo, revisions: remoteRepo, itemRules, parties: partyRepo, priceList: priceRepo, records: syncRecords, sync: syncState, connect: connectShared,
       appVer: app.getVersion(), newId: () => randomUUID(), log, progress: (p) => { send('sync:progress', p) },
       onRun: (r) => rightsAuto?.(r.refused > 0) // Phase 255: re-read the Price List rights each cycle / after a refusal
     })
     const pullV2 = createPullWorkerV2(
-      { records: syncRecords, sync: syncState, aside: sharedAside, applier: sharedApplier, connect: connectShared, setBranches: (l) => { knownBranches = l }, log, progress: (p) => { send('sync:progress', p) } },
+      { records: syncRecords, sync: syncState, aside: sharedAside, applier: sharedApplier, connect: connectShared, setBranches: (l) => { knownBranches = l }, log, progress: (p) => { send('sync:progress', p) }, after: async (ctx) => { await fintraySync?.pull(ctx) } },
       { pollMs: SHARED_POLL_MS }
     )
     const compareV2 = singleFlightCompare(createCompareService({
@@ -557,8 +572,69 @@ if (!app.requestSingleInstanceLock()) {
     app.on('will-quit', () => legacyWatch.stop())
     // Phase 161: background mode (login item, tray, wake rescan). Both switches are OFF by default; the Settings section is Phase 162.
     const trayIcon = resolveAppIcon({ resourcesPath: process.resourcesPath, appPath: app.getAppPath(), platform: process.platform })
+    // Phase 320 (M27): FinTray inside the exe. Its own database (`fintray.db`), settings file, vault and second tray icon. If its database
+    // cannot be opened (for example it was made by a newer Quot3), FinTray stays off and Quot3 itself is unaffected.
+    let fintray: FintrayService | null = null
+    try {
+      const fdb = openFintrayDb(join(layout.root, 'fintray.db'))
+      const cards = createAlertCardManager({ preloadPath: join(__dirname, '../preload/fintrayCard.js'), onClick: (c) => fintray?.cardClicked(c) })
+      const fintrayConfig = createFintrayConfigStore({ file: join(layout.root, 'fintray-config.json') })
+      const engine = createFintraySync({
+        db: fdb,
+        share: () => fintrayConfig.get().sync.share,
+        mailUser: () => fintrayConfig.get().mail.user,
+        orgId: () => (sharedActivation.isActivated() ? (sharedActivation.credentials()?.orgId ?? null) : null),
+        outbox: outbox.repo, records: syncRecords, kickPush: () => pushSwitch.kick(), offsetMs: sharedClockOffset, appVer: app.getVersion(),
+        onApplied: (ids) => broadcast('fintray:txn-new', { ids }),
+        log: (event, data) => log.info(`FinTray ${event}`, data)
+      })
+      fintraySync = engine
+      const fintrayVault = createFintrayVault({ file: join(layout.root, 'fintray-vault.json'), secrets: createElectronSecretStore() })
+      // Phase 326 (M27-13): token list / prune go through the shared notebook's connection (SQL 26). No tokens, keys or bodies are logged.
+      const pushTokens: PushTokenStore = {
+        async list() {
+          if (!sharedActivation.isActivated()) return []
+          const c = await connectShared()
+          const t = c.transport as unknown as Partial<PushTokenCalls>
+          return typeof t.pushTokenList === 'function' ? t.pushTokenList({ license: c.creds.license }) : []
+        },
+        async prune(tokens) {
+          if (!sharedActivation.isActivated() || tokens.length === 0) return
+          const c = await connectShared()
+          const t = c.transport as unknown as Partial<PushTokenCalls>
+          if (typeof t.pushTokenPrune === 'function') await t.pushTokenPrune({ license: c.creds.license, tokens })
+        }
+      }
+      const pushSender = createPushSender({
+        settings: () => fintrayConfig.get().push,
+        keyText: () => fintrayVault.get('fcmKey'),
+        tokens: pushTokens,
+        http: fetchHttpPort(),
+        log: (event, data) => log.info(`FinTray ${event}`, data)
+      })
+      fintray = createFintrayService({
+        push: pushSender,
+        sync: { engine, run: async () => { if (!sharedActivation.isActivated()) return; const c = await connectShared(); await engine.pull({ transport: c.transport, creds: c.creds, offsetMs: sharedClockOffset() }) } },
+        db: fdb,
+        config: fintrayConfig,
+        vault: fintrayVault,
+        rulesFile: join(layout.root, 'fintray-rules.json'),
+        backupDir: (s) => (s.backup.dir || join(layout.backups, 'fintray')),
+        defaultImportFolder: () => join(process.env['LOCALAPPDATA'] ?? app.getPath('appData'), 'FinTray'),
+        dataDir: layout.root,
+        appVersion: app.getVersion(),
+        ports: createElectronFintrayPorts({ iconPath: trayIcon, cards, showQuot3: showOrOpenWindow, emit: (c, p) => broadcast(c, p), parent: () => BrowserWindow.getFocusedWindow() ?? [...windows][0] ?? null }),
+        applyBackground: () => background?.apply(),
+        log: (event, data) => log.info(`FinTray ${event}`, data)
+      })
+      app.on('will-quit', () => { void fintray?.stop(); try { fdb.close() } catch { /* closing */ } })
+    } catch (err) {
+      log.warn('FinTray could not start; the rest of Quot3 is not affected', { error: err instanceof Error ? err.name : 'unknown' })
+    }
     background = createBackgroundService({
       settings,
+      force: () => fintray?.backgroundForce() ?? { keepRunning: false, startWithWindows: false },
+      onWake: () => fintray?.wake('resume'),
       ports: createElectronBackgroundPorts(trayIcon, showOrOpenWindow),
       watch: legacyWatch,
       openWindow: showOrOpenWindow,
@@ -567,8 +643,9 @@ if (!app.requestSingleInstanceLock()) {
       log
     })
     background.start()
+    void fintray?.start().then(() => background?.apply())
     app.on('will-quit', () => background?.stop())
-    const hiddenStart = shouldStartHidden({ argv: process.argv, keepRunning: readBackgroundSettings(settings.getAll()).keepRunning, platform: process.platform })
+    const hiddenStart = shouldStartHidden({ argv: process.argv, keepRunning: background.settings().keepRunning, platform: process.platform })
     // Changing a background.* or legacyWatch.* setting applies at once (login item, tray, tray menu).
     // Phase 230 (M22): set once the AI service exists; turning `ai.enabled` on or off calls it (stops the worker when off, starts indexing when on).
     let aiApply: (() => void) | null = null
@@ -710,6 +787,7 @@ if (!app.requestSingleInstanceLock()) {
     const profileHeartbeat = startProfileHeartbeat({ master: masterSvc, publishLocal: () => companyProfile.publishLocal(), schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t) }, log })
     app.on('will-quit', () => profileHeartbeat.cancel())
     registerIpc({
+      ...(fintray ? { fintray } : {}),
       info: {
         version: app.getVersion(),
         dataDir: layout.root,

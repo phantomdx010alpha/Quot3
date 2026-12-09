@@ -11,6 +11,7 @@ import type { StoreTx } from '../data/store'
 import { REVISION_CAP_PER_BILL, billRowsOf, toStoredBill, toStoredRow, type StoredBill, type StoredRevision, type StoredRow } from '../data/billsRepo'
 import type { PartyRecord } from '../data/partiesRepo'
 import { PRICE_STORE } from '../data/priceListRepo'
+import { applyFintrayTx } from '../data/fintrayRepo'
 import { isAsideTx } from './aside'
 import { billRecordOf, billRowRecordOf, encodeLocalInTx } from './encode'
 import { dropUnsentTx, hasUnsentTx } from './outbox'
@@ -225,9 +226,10 @@ export async function applyRecord(tx: StoreTx, rec: DecodedRecord, ctx: ApplyCon
     case 'party': return applyParty(tx, rec)
     case 'party_merge': return applyMerge(tx, rec)
     case 'price_tier': case 'price_category': case 'price_tab': case 'price_row': return isPriceKind(rec.kind) ? applyPrice(tx, rec) : 'unsupported'
+    case 'fintray_txn': case 'fintray_meta': return applyFintrayTx(tx, rec) // Phase 325: read-only FinTray; never touches the outbox, never notifies
     default: return 'unsupported' // item rules: the phone has no Items page [A]
   }
 }
 
 /** The stores `applyRecord` needs in one transaction. */
-export const APPLY_STORES = ['meta', 'parties', 'bills', 'bill_rows', 'bill_revisions', 'sync_outbox', 'sync_record_state', 'sync_aside', 'price_tiers', 'price_categories', 'price_tabs', 'price_rows'] as const
+export const APPLY_STORES = ['meta', 'parties', 'bills', 'bill_rows', 'bill_revisions', 'sync_outbox', 'sync_record_state', 'sync_aside', 'price_tiers', 'price_categories', 'price_tabs', 'price_rows', 'fintray_txn', 'fintray_meta'] as const

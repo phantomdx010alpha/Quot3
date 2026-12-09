@@ -9,6 +9,7 @@ import type { SelfCheckResult } from '../sync/selfCheck'
 
 import type { ThemeName } from './themes'
 import type { LayoutId } from './layouts/layoutRegistry'
+import type { FintrayPushController } from '../native/fintrayPush'
 export type { ThemeName }
 
 /** What Settings needs to sign the phone in as its own seat / branch (Phase 178 `linkPhoneToOrganisation`) and out again.
@@ -46,6 +47,8 @@ export interface AppServices {
   readonly refreshPriceRights?: () => Promise<void>
   /** Phase 283: the Payments list sync (refresh / publish); absent = the list stays on this phone. */
   readonly payments?: PaymentsSync
+  /** Phase 326: FinTray notifications (Android app only; absent in tests and the PWA shell). */
+  readonly fintrayPush?: FintrayPushController
   readonly theme?: ThemeName
   /** The saved phone layout (Phase 189), already checked by `resolveLayout`. Absent = classic. */
   readonly layout?: LayoutId

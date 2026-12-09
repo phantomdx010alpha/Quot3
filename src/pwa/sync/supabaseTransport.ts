@@ -68,7 +68,7 @@ const iso = z.string().min(1)
 const branchWire = z.object({ branch_id: uuid, name: z.string(), po_prefix: z.string() })
 const activateWire = z.object({ org_id: uuid, seat_no: z.number().int(), server_time: iso, max_server_seq: z.number().int().nonnegative(), branches: z.array(branchWire) })
 const branchInfoWire = branchWire.extend({ device_name: z.string().nullable().optional(), last_seen_at: z.string().nullable().optional() })
-const kindWire = z.enum(['bill', 'party', 'party_merge', 'item_rule', 'price_tier', 'price_category', 'price_tab', 'price_row']) // Phase 241: the phone must parse a pull that carries Price List records (its applier reports them unsupported)
+const kindWire = z.enum(['bill', 'party', 'party_merge', 'item_rule', 'price_tier', 'price_category', 'price_tab', 'price_row', 'fintray_txn', 'fintray_meta']) // Phase 325: the FinTray pull answers these two; Phase 241: the phone must parse a pull that carries Price List records (its applier reports them unsupported)
 const manifestWire = z.array(z.object({ rec_id: uuid, version: z.number().int(), payload_hash: z.string(), server_seq: z.number().int(), deleted: z.boolean() }))
 const pushWire = z.array(z.object({ kind: kindWire, rec_id: uuid, outcome: z.enum(['accepted', 'noop', 'won', 'lost', 'refused']), version: z.number().int(), server_seq: z.number().int(), code: z.string().max(20).nullish(), missing: z.array(z.string().max(20)).max(10).nullish() }))
 const permsWire = z.object({ seat_no: z.number().int(), flags: z.record(z.string(), z.boolean()) })
@@ -243,8 +243,19 @@ export class PhoneSupabaseTransport implements PhoneSharedPort {
     return { seatNo: d.seat_no, flags: normalizeSeatFlags(d.flags), configured: d.configured }
   }
 
-  async pull(a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult> {
-    const d = this.parse(pulledWire, await this.rpc('sn_pull', { p_license: a.license, p_branch_id: a.branchId, p_after_seq: a.afterSeq, p_limit: a.limit ?? PHONE_PULL_PAGE }))
+  pull(a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult> { return this.pullVia('sn_pull', a) }
+
+  /** Phase 326 (M27-13): the push token calls of SQL 26. A token is never logged. Never run against a real Supabase from the sandbox. */
+  async pushTokenSet(a: { license: string; token: string; deviceLabel?: string; appVer?: string }): Promise<void> {
+    await this.rpc('qt_push_token_set', { p_license: a.license, p_token: a.token, p_device_label: a.deviceLabel ?? '', p_app_ver: a.appVer ?? '' })
+  }
+  async pushTokenDelete(a: { license: string; token: string }): Promise<void> { await this.rpc('qt_push_token_delete', { p_license: a.license, p_token: a.token }) }
+
+  /** Phase 325 (M27-9): FinTray records only (`qt_fintray_pull`; SQL 24). A seat without `seeFintray` gets `Q3P03` -> `fintray_not_allowed`. Never run against a real Supabase from the sandbox. */
+  fintrayPull(a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult> { return this.pullVia('qt_fintray_pull', a) }
+
+  private async pullVia(fn: 'sn_pull' | 'qt_fintray_pull', a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult> {
+    const d = this.parse(pulledWire, await this.rpc(fn, { p_license: a.license, p_branch_id: a.branchId, p_after_seq: a.afterSeq, p_limit: a.limit ?? PHONE_PULL_PAGE }))
     return {
       hasMore: d.has_more,
       serverTime: d.server_time,

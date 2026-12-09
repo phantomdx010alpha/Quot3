@@ -11,6 +11,8 @@ export function ProfileScreen(props: ScreenProps): ReactElement {
       db={props.db} version={props.profile?.version ?? ''} engine={props.profile?.engine ?? null}
       onOpenCompany={() => props.onNavigate('settings', 'company')}
       onOpenPayments={rights.can('seePayments') ? () => props.onNavigate('payments') : undefined}
+      onOpenFintray={rights.can('seeFintray') ? () => props.onNavigate('fintray') : undefined}
+      fintrayPush={props.fintrayPush}
     />
   )
 }

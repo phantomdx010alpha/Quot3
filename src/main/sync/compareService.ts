@@ -1,3 +1,4 @@
+import { isFintrayKind } from '../../shared/fintray/syncRecords'
 import type { SyncRecordRepo } from '../db/syncRecordRepo'
 import type { SyncStateRepo } from '../db/syncStateRepo'
 import type { Logger } from '../logger'
@@ -115,7 +116,8 @@ export function createCompareService(deps: CompareDeps): CompareService {
     try {
       const { transport, creds } = await deps.connect()
       const offsetMs = await ensureClockOffset(sync, transport, () => now().getTime())
-      for (const kind of RECORD_KINDS) {
+      // Phase 323: FinTray kinds are not part of the compare (`sn_manifest` refuses them); they have their own pull and queue.
+      for (const kind of RECORD_KINDS.filter((k) => !isFintrayKind(k))) {
         if (saved.done.some((d) => d.kind === kind)) continue
         let remote: RemoteEntry[]
         try {

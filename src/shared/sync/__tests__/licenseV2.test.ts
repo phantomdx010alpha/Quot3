@@ -33,7 +33,7 @@ describe('failure classification (Phase 132)', () => {
   const k = (f: Parameters<typeof classifySharedFailure>[0]): SharedErrorKind => classifySharedFailure(f)
   it('maps every SQLSTATE the v2 RPCs raise', () => {
     for (const [code, kind] of Object.entries(SHARED_SQLSTATE_KIND)) expect(k({ status: 400, code })).toBe(kind)
-    expect(Object.keys(SHARED_SQLSTATE_KIND).sort()).toEqual(['Q3A01', 'Q3B02', 'Q3B03', 'Q3B04', 'Q3B05', 'Q3I01', 'Q3I03', 'Q3L01', 'Q3M01', 'Q3R01'])
+    expect(Object.keys(SHARED_SQLSTATE_KIND).sort()).toEqual(['Q3A01', 'Q3B02', 'Q3B03', 'Q3B04', 'Q3B05', 'Q3I01', 'Q3I03', 'Q3L01', 'Q3M01', 'Q3P01', 'Q3P02', 'Q3P03', 'Q3R01'])
   })
   it('keeps a paused server apart from offline', () => {
     expect(k({ status: 540 })).toBe('server_paused')

@@ -33,6 +33,8 @@ export interface PullWorkerV2Deps {
   connect: () => Promise<{ transport: SharedStoreTransport; creds: Pick<SharedCredentials, 'license' | 'branchId'> }>
   /** Called when the applier needs the branch list (a bill from a branch not seen yet). Defaults to the transport's `listBranches`. */
   setBranches?: (list: readonly SharedBranch[]) => void
+  /** Phase 323: runs after the normal pull, in the same round (FinTray's own pull). Its failure never fails the round. */
+  after?: (ctx: { transport: SharedStoreTransport; creds: Pick<SharedCredentials, 'license' | 'branchId'>; offsetMs: number | null }) => Promise<void>
   log: Pick<Logger, 'info' | 'warn' | 'error'>
   progress?: (p: SyncProgress) => void
 }
@@ -245,6 +247,7 @@ export function createPullWorkerV2(deps: PullWorkerV2Deps, opts: PullWorkerV2Opt
         if (!res.hasMore) break
       }
       r.cursor = readCursor(sync)
+      try { await deps.after?.({ transport, creds, offsetMs }) } catch (e) { log.warn('The step after the pull did not finish', { error: errText(e) }) }
       block = 'idle'; lastError = null; lastSuccessAt = now().toISOString(); failures = 0
     } catch (e) {
       const p = pauseFor(e)

@@ -3,6 +3,7 @@
 @import './ui.css';
 @import './grid.css';
 @import './pricelist.css';
+@import './fintray.css';
 @import './effects.css';
 
 @tailwind base;

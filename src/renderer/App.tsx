@@ -12,6 +12,7 @@ import Items from './pages/Items'
 import PriceList from './pages/PriceList'
 import Games from './pages/Games'
 import Settings from './pages/Settings'
+import FintrayShell from './pages/fintray/FintrayShell'
 import { TitleBar } from './components/layout/TitleBar'
 import { useEffect } from 'react'
 import { usePath } from './router/routerStore'
@@ -34,6 +35,12 @@ function Page({ path }: { path: string }): React.JSX.Element {
       return <Games />
     case ROUTES.settings:
       return <Settings />
+    case ROUTES.fintray:
+    case ROUTES.fintrayHistory:
+    case ROUTES.fintrayInsights:
+    case ROUTES.fintraySettings:
+    case ROUTES.fintrayImport:
+      return <FintrayShell path={path} />
     case ROUTES.designPreview:
       return <DesignPreview />
     case ROUTES.devGrid:

@@ -4,7 +4,7 @@ import type { SeatRightsService } from '../services/seatRightsService'
 import { wrapHandler } from './envelope'
 
 const empty = z.object({}).strict()
-/** `set` input: a seat 1..50 and exactly the eleven booleans; extra keys are refused (M25-7). */
+/** `set` input: a seat 1..50 and exactly the twelve booleans; extra keys are refused (M25-7). */
 const flagsShape = Object.fromEntries(SEAT_RIGHT_FLAGS.map((f) => [f, z.boolean()])) as Record<(typeof SEAT_RIGHT_FLAGS)[number], z.ZodBoolean>
 const setInput = z.object({ seatNo: z.number().int().min(1).max(50), flags: z.object(flagsShape).strict() }).strict()
 

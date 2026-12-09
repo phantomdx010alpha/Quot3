@@ -23,7 +23,7 @@ describe('Phase 287 seatRightsStore', () => {
     expect(s.isChanged(2)).toBe(true)
     expect(s.isChanged(3)).toBe(false)
   })
-  it('toggling and presets change the draft only; Save sends all eleven flags and clears the draft', async () => {
+  it('toggling and presets change the draft only; Save sends all twelve flags and clears the draft', async () => {
     list.mockResolvedValue({ ok: true, data: [row(3)] })
     await useSeatRightsStore.getState().load()
     const st = useSeatRightsStore.getState()

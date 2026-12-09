@@ -8,6 +8,7 @@ import { GUIDED_TABS, GuidedShell } from './GuidedShell'
 import { guidedInterceptBack } from './guidedStep'
 import { ProfileScreen } from '../shared/ProfileScreen'
 import { PaymentsScreen } from '../shared/PaymentsScreen'
+import { FintrayScreen } from '../shared/FintrayScreen'
 import { createElement } from 'react'
 import type { BuiltLayoutDefinition, ScreenProps } from '../types'
 
@@ -19,7 +20,7 @@ const GuidedBillView = (p: ScreenProps) => createElement(TidyBillView, { ...p, j
 export const guidedLayout: BuiltLayoutDefinition = {
   id: 'guided',
   Shell: GuidedShell,
-  screens: { home: GuidedHome, history: TidyBills, billview: GuidedBillView, pricelist: gatedScreen(GuidedPriceList, 'seePriceList'), payments: gatedScreen(PaymentsScreen, 'seePayments'), profile: ProfileScreen },
+  screens: { home: GuidedHome, history: TidyBills, billview: GuidedBillView, pricelist: gatedScreen(GuidedPriceList, 'seePriceList'), payments: gatedScreen(PaymentsScreen, 'seePayments'), profile: ProfileScreen, fintray: gatedScreen(FintrayScreen, 'seeFintray') },
   Editor: GuidedEditor,
   navItems: GUIDED_TABS.map((t) => ({ route: t.route, label: t.label, Icon: t.Icon })),
   reusesClassic: ['customers', 'customer', 'settings', 'about', 'trash'],

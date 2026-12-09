@@ -21,7 +21,9 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
-    resolve: { alias: { '@shared': resolve('src/shared') } }
+    resolve: { alias: { '@shared': resolve('src/shared') } },
+    // Phase 320: the FinTray alert card window has its own tiny preload, built beside index.js as out/preload/fintrayCard.js.
+    build: { rollupOptions: { input: { index: resolve('src/preload/index.ts'), fintrayCard: resolve('src/preload/fintrayCard.ts') } } }
   },
   renderer: {
     root: resolve('src/renderer'),

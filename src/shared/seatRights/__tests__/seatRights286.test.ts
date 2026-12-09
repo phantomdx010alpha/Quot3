@@ -7,10 +7,11 @@ import {
 } from '../index'
 
 describe('Phase 286 seatRights core (M25-4)', () => {
-  it('has the eleven flags in the contract order, each with a label', () => {
-    expect(SEAT_RIGHT_FLAGS).toHaveLength(11)
+  it('has the twelve flags in the contract order, each with a label', () => {
+    expect(SEAT_RIGHT_FLAGS).toHaveLength(12)
     expect(SEAT_RIGHT_FLAGS[0]).toBe('seeAddress')
     expect(SEAT_RIGHT_FLAGS[10]).toBe('editPayments')
+    expect(SEAT_RIGHT_FLAGS[11]).toBe('seeFintray')
     for (const f of SEAT_RIGHT_FLAGS) expect(SEAT_RIGHT_LABELS[f].length).toBeGreaterThan(3)
   })
   it('normalizes: only a real true counts, unknown keys drop, junk = all false', () => {
@@ -19,7 +20,7 @@ describe('Phase 286 seatRights core (M25-4)', () => {
     expect(n.shareBills).toBe(true)
     expect(n.seeContact).toBe(false)
     expect(n.seeSales).toBe(false)
-    expect(Object.keys(n)).toHaveLength(11)
+    expect(Object.keys(n)).toHaveLength(12)
     for (const junk of [null, undefined, 5, 'x', [], [true]]) expect(normalizeSeatFlags(junk)).toEqual(NO_SEAT_RIGHTS)
   })
   it('presets: Full all on, Staff = share + price list + edit customers, Viewer = look only', () => {
@@ -40,9 +41,9 @@ describe('Phase 286 seatRights core (M25-4)', () => {
       expect(effectiveRights({ ...base, seatNo: 1, granted: {} })).toEqual(ALL_SEAT_RIGHTS)
       expect(effectiveRights({ ...base, seatNo: 1, serverKnows: 'no' })).toEqual(ALL_SEAT_RIGHTS)
     })
-    it('not linked / no sync = everything', () => {
-      expect(effectiveRights({ ...base, linked: false })).toEqual(ALL_SEAT_RIGHTS)
-      expect(effectiveRights({ ...base, linked: false, seatNo: null })).toEqual(ALL_SEAT_RIGHTS)
+    it('not linked / no sync = everything except FinTray (Phase 324, C7)', () => {
+      expect(effectiveRights({ ...base, linked: false })).toEqual({ ...ALL_SEAT_RIGHTS, seeFintray: false })
+      expect(effectiveRights({ ...base, linked: false, seatNo: null })).toEqual({ ...ALL_SEAT_RIGHTS, seeFintray: false })
     })
     it('a configured seat gets its row', () => {
       expect(effectiveRights(base)).toEqual({ ...NO_SEAT_RIGHTS, seeSales: true })
@@ -55,9 +56,9 @@ describe('Phase 286 seatRights core (M25-4)', () => {
       expect(effectiveRights({ seatNo: null, linked: true, granted: undefined, configured: null, serverKnows: 'unknown' })).toEqual(PRESETS.Staff)
       expect(effectiveRights({ ...base, configured: null })).toEqual(PRESETS.Staff)
     })
-    it('an old server (no rights) = everything except editPayments', () => {
+    it('an old server (no rights) = everything except editPayments and seeFintray', () => {
       const r = effectiveRights({ ...base, serverKnows: 'no', configured: null, granted: undefined })
-      expect(r).toEqual({ ...ALL_SEAT_RIGHTS, editPayments: false })
+      expect(r).toEqual({ ...ALL_SEAT_RIGHTS, editPayments: false, seeFintray: false })
     })
     it('unreadable granted data for a configured seat is all false, never throws', () => {
       expect(effectiveRights({ ...base, granted: 'junk' })).toEqual(NO_SEAT_RIGHTS)
@@ -78,10 +79,31 @@ describe('Phase 286 seatRights core (M25-4)', () => {
     expect(SEAT_RIGHTS_HONEST_LIMIT).not.toMatch(/secure|leak-proof|leakproof/i)
     expect(SEAT_RIGHTS_HONEST_LIMIT).toMatch(/in the app only/)
   })
-  it('the eleven names are exactly the ones SQL file 23 uses (Phase 285 hand-over)', () => {
-    const sql = readFileSync(resolve(__dirname, '../../../../supabase/sql/23_seat_rights.sql'), 'utf8')
-    const norm = sql.slice(sql.indexOf('create or replace function public.qt_rights_norm'), sql.indexOf('create or replace function public.qt_rights_flags'))
-    const named = [...norm.matchAll(/^\s+'(\w+)',/gm)].map((m) => m[1])
-    expect(named).toEqual([...SEAT_RIGHT_FLAGS])
+  it('the first eleven names are exactly the ones SQL file 23 uses, and file 25 names all twelve (Phase 324)', () => {
+    const named = (file: string): (string | undefined)[] => {
+      const sql = readFileSync(resolve(__dirname, '../../../../supabase/sql/' + file), 'utf8')
+      const norm = sql.slice(sql.indexOf('create or replace function public.qt_rights_norm'), sql.indexOf('create or replace function public.qt_rights_flags'))
+      return [...norm.matchAll(/^\s+'(\w+)',/gm)].map((m) => m[1])
+    }
+    expect(named('23_seat_rights.sql')).toEqual(SEAT_RIGHT_FLAGS.slice(0, 11))
+    expect(named('25_fintray_rights.sql')).toEqual([...SEAT_RIGHT_FLAGS])
+  })
+  it('Phase 324: seeFintray is the 12th flag; Full has it, Staff and Viewer do not; an old 11-key row reads OFF and "Custom"', () => {
+    expect(SEAT_RIGHT_LABELS.seeFintray).toBe('See FinTray (bank alerts)')
+    expect(PRESETS.Full.seeFintray).toBe(true)
+    expect(PRESETS.Staff.seeFintray).toBe(false)
+    expect(PRESETS.Viewer.seeFintray).toBe(false)
+    const old = { ...PRESETS.Full } as Record<string, boolean>
+    delete old.seeFintray
+    expect(normalizeSeatFlags(old).seeFintray).toBe(false)
+    expect(seatRightsSummary({ flags: normalizeSeatFlags(old), configured: true })).toBe('Custom')
+    expect(effectiveRights({ seatNo: 2, linked: true, granted: old, configured: true, serverKnows: 'yes' }).seeFintray).toBe(false)
+    expect(effectiveRights({ seatNo: 2, linked: true, granted: { ...old, seeFintray: true }, configured: true, serverKnows: 'yes' }).seeFintray).toBe(true)
+    expect(effectiveRights({ seatNo: 1, linked: false, granted: undefined, configured: null, serverKnows: 'unknown' }).seeFintray).toBe(true)
+    expect(effectiveRights({ seatNo: 3, linked: true, granted: undefined, configured: null, serverKnows: 'unknown' }).seeFintray).toBe(false)
+  })
+  it('the honest limit gains the FinTray sentence and still never says secure', () => {
+    expect(SEAT_RIGHTS_HONEST_LIMIT).toMatch(/FinTray records are only sent to a seat that has the FinTray right/)
+    expect(SEAT_RIGHTS_HONEST_LIMIT).toMatch(/keeps what it already downloaded until it next syncs, then removes it/)
   })
 })

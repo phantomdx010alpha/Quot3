@@ -79,7 +79,8 @@ describe('import boundaries', () => {
     })
   }
 
-  it('@supabase/supabase-js only under src/main/sync (and the ONE phone transport file), better-sqlite3 only under src/main/db', () => {
+  // Phase 317 (M27-1): the SEPARATE fintray.db lives in src/main/fintray/db, so better-sqlite3 may also be imported there.
+  it('@supabase/supabase-js only under src/main/sync (and the ONE phone transport file), better-sqlite3 only under src/main/db (and src/main/fintray/db, Phase 317)', () => {
     const offenders: string[] = []
     for (const file of walk(SRC)) {
       if (file.includes(`${sep}__tests__${sep}`)) continue
@@ -87,7 +88,7 @@ describe('import boundaries', () => {
       for (const spec of importsOf(file)) {
         if (spec.startsWith('@supabase/') && !rel.startsWith('main/sync/') && rel !== 'pwa/sync/supabaseTransport.ts') offenders.push(`${rel} -> ${spec}`)
         // Phase 305: the ONE named exception is the Node test / tool driver of the phone's SQL store (never imported by app code).
-        if (spec === 'better-sqlite3' && !rel.startsWith('main/db/') && rel !== 'pwa/data/sqlite/nodeExec.ts')
+        if (spec === 'better-sqlite3' && !rel.startsWith('main/db/') && !rel.startsWith('main/fintray/db/') && rel !== 'pwa/data/sqlite/nodeExec.ts')
           offenders.push(`${rel} -> ${spec}`)
       }
     }
@@ -129,6 +130,19 @@ describe('import boundaries', () => {
     expect(AI_PKG.test('@huggingface/transformers')).toBe(true)
     expect(AI_PKG.test('onnxruntime-node/dist/x')).toBe(true)
     expect(AI_PKG.test('react')).toBe(false)
+  })
+
+  it('Phase 317 (M27-1): imapflow / mailparser only under src/main/fintray; nothing imports docs/reference/fintray', () => {
+    const offenders: string[] = []
+    for (const file of walk(SRC)) {
+      if (file.includes(`${sep}__tests__${sep}`)) continue
+      const rel = relative(SRC, file).split(sep).join('/')
+      for (const spec of importsOf(file)) {
+        if (/^(imapflow|mailparser)(\/|$)/.test(spec) && !rel.startsWith('main/fintray/')) offenders.push(`${rel} -> ${spec}`)
+        if (spec.includes('reference/fintray')) offenders.push(`${rel} -> ${spec}`)
+      }
+    }
+    expect(offenders).toEqual([])
   })
 
   it('the checker itself detects a violation (sanity)', () => {

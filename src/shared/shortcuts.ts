@@ -18,6 +18,19 @@ export type ActionId =
   | 'nav.games'
   | 'nav.pricelist'
   | 'nav.settings'
+  | 'nav.fintray'
+  | 'fintray.today'
+  | 'fintray.history'
+  | 'fintray.search'
+  | 'fintray.checkNow'
+  | 'fintray.pause'
+  | 'fintray.export'
+  | 'fintray.prevDay'
+  | 'fintray.nextDay'
+  | 'fintray.testAlert'
+  | 'fintray.settings'
+  | 'fintray.insights'
+  | 'fintray.import'
   | 'nav.back'
   | 'bill.new'
   | 'bill.stepPrev'
@@ -182,7 +195,7 @@ export interface ActionDef {
 }
 
 /** Phase 220: 'bill' = a saved bill opened from a list (it has a BillContext); 'parties' = the party list screens. Both are activated by `usePagingKeys`, never by the global hotkey layer. */
-export type ShortcutScope = 'global' | 'create' | 'history' | 'customers' | 'items' | 'pricelist' | 'grid' | 'bill' | 'parties'
+export type ShortcutScope = 'global' | 'create' | 'history' | 'customers' | 'items' | 'pricelist' | 'grid' | 'bill' | 'parties' | 'fintray'
 
 export interface ShortcutDef {
   id: string
@@ -211,6 +224,20 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'nav.games', label: 'Go to Games', group: 'Navigate' },
   { id: 'nav.pricelist', label: 'Go to Price List', group: 'Navigate' },
   { id: 'nav.settings', label: 'Go to Settings', group: 'Navigate' },
+  // Phase 321 (M27): FinTray. Keys chosen and conflict-checked by shortcuts.test.ts [A].
+  { id: 'nav.fintray', label: 'Go to FinTray', group: 'Navigate' },
+  { id: 'fintray.today', label: 'FinTray: Today', group: 'Navigate' },
+  { id: 'fintray.history', label: 'FinTray: History', group: 'Navigate' },
+  { id: 'fintray.search', label: 'FinTray: search transactions', group: 'Navigate' },
+  { id: 'fintray.checkNow', label: 'FinTray: check mail now', group: 'Navigate' },
+  { id: 'fintray.pause', label: 'FinTray: pause / resume alerts', group: 'Navigate' },
+  { id: 'fintray.export', label: 'FinTray: export the list as CSV', group: 'Navigate' },
+  { id: 'fintray.prevDay', label: 'FinTray: previous day', group: 'Navigate' },
+  { id: 'fintray.nextDay', label: 'FinTray: next day', group: 'Navigate' },
+  { id: 'fintray.testAlert', label: 'FinTray: show a test alert card', group: 'Navigate' },
+  { id: 'fintray.settings', label: 'FinTray: Settings', group: 'Navigate' },
+  { id: 'fintray.insights', label: 'FinTray: Insights', group: 'Navigate' },
+  { id: 'fintray.import', label: 'FinTray: Import and Export', group: 'Navigate' },
   { id: 'nav.back', label: 'Back', group: 'Navigate' },
   { id: 'bill.new', label: 'New bill', group: 'Bill' },
   // Phase 220 (M21): PageUp / PageDown stepping. Palette entries run the same code as the keys.
@@ -386,6 +413,20 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Phase 238 (M23): Alt+P was free [A].
   { id: 'nav.pricelist', keys: 'Alt+P', label: 'Go to Price List', scope: 'global', action: 'nav.pricelist' },
   { id: 'nav.settings', keys: 'Ctrl+4', label: 'Go to Settings', scope: 'global', action: 'nav.settings' },
+  // Phase 321 (M27): Alt+F opens FinTray; the rest work on the FinTray pages. `/`, Left and Right are unmodified keys: the page ignores them while a text box has focus.
+  { id: 'nav.fintray', keys: 'Alt+F', label: 'Go to FinTray', scope: 'global', action: 'nav.fintray' },
+  { id: 'fintray.today', keys: 'Alt+T', label: 'FinTray: Today', scope: 'fintray', action: 'fintray.today' },
+  { id: 'fintray.history', keys: 'Alt+Y', label: 'FinTray: History', scope: 'fintray', action: 'fintray.history' },
+  { id: 'fintray.search', keys: '/', label: 'FinTray: search transactions', scope: 'fintray', action: 'fintray.search' },
+  { id: 'fintray.checkNow', keys: 'Ctrl+Alt+M', label: 'FinTray: check mail now', scope: 'fintray', action: 'fintray.checkNow' },
+  { id: 'fintray.pause', keys: 'Ctrl+Alt+J', label: 'FinTray: pause / resume alerts', scope: 'fintray', action: 'fintray.pause' },
+  { id: 'fintray.export', keys: 'Ctrl+Alt+V', label: 'FinTray: export the list as CSV', scope: 'fintray', action: 'fintray.export' },
+  { id: 'fintray.prevDay', keys: 'ArrowLeft', label: 'FinTray: previous day', scope: 'fintray', action: 'fintray.prevDay' },
+  { id: 'fintray.nextDay', keys: 'ArrowRight', label: 'FinTray: next day', scope: 'fintray', action: 'fintray.nextDay' },
+  { id: 'fintray.testAlert', keys: 'Ctrl+Alt+Q', label: 'FinTray: show a test alert card', scope: 'fintray', action: 'fintray.testAlert' },
+  { id: 'fintray.settings', keys: 'Alt+S', label: 'FinTray: Settings', scope: 'fintray', action: 'fintray.settings' },
+  { id: 'fintray.insights', keys: 'Alt+I', label: 'FinTray: Insights', scope: 'fintray', action: 'fintray.insights' },
+  { id: 'fintray.import', keys: 'Alt+O', label: 'FinTray: Import and Export', scope: 'fintray', action: 'fintray.import' },
   { id: 'nav.back', keys: 'Escape', label: 'Back', scope: 'global', action: 'nav.back' },
   { id: 'bill.new', keys: 'Ctrl+N', label: 'New bill', scope: 'global', action: 'bill.new' },
   { id: 'palette.open', keys: 'Ctrl+K', label: 'Command palette', scope: 'global', action: 'palette.open' },
@@ -585,7 +626,7 @@ export function eventToKeys(e: KeyInput): string {
   return [...mods, normalizeKey(e.key)].join('+')
 }
 
-const SCOPE_PRIORITY: Record<ShortcutScope, number> = { grid: 3, bill: 3, create: 2, history: 2, customers: 2, items: 2, pricelist: 2, parties: 2, global: 1 }
+const SCOPE_PRIORITY: Record<ShortcutScope, number> = { grid: 3, bill: 3, create: 2, history: 2, customers: 2, items: 2, pricelist: 2, parties: 2, fintray: 2, global: 1 }
 
 /**
  * Finds the shortcut for a key event. `scopes` are the currently active scopes (e.g. ['create','grid']);

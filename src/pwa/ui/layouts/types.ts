@@ -8,6 +8,7 @@ import type { StatusActionId, StatusFlags } from '../kit/statusModel'
 import type { PaymentsSync } from '../../sync/payments'
 import type { ProfileEngine } from '../loadProfile'
 import type { LayoutId } from './layoutRegistry'
+import type { FintrayPushController } from '../../native/fintrayPush'
 
 /** What a layout Shell receives from App.tsx. App keeps ALL state (router, unsaved guard, banners, theme, lock); a layout only draws it. */
 export interface ShellProps {
@@ -38,6 +39,8 @@ export interface ScreenProps {
   refreshPriceRights?: () => Promise<void>
   /** Phase 283: the Payments list sync (refresh / publish), for the Payments screen. */
   payments?: PaymentsSync
+  /** Phase 326: FinTray notifications for the Profile button (Android app only). */
+  fintrayPush?: FintrayPushController
   /** Phase 295: what the Profile screen reads (app version and the sync engine's status). */
   profile?: { version: string; engine?: ProfileEngine | null }
   /** Back through the unsaved-bill guard (Phase 192). */

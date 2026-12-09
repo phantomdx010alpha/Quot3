@@ -10,7 +10,7 @@ const SOMETHING = 'Something went wrong. Try again.'
 const fail = (r: Result<unknown>): string => (r.ok ? '' : phoneRightsErrorWords(r.error.code, r.error.message))
 
 /**
- * Phase 287 (M25) - Settings > Company seats > Phone rights (seat 1 only). One draft per seat; "Save" sends the eleven flags through
+ * Phase 287 (M25) - Settings > Company seats > Phone rights (seat 1 only). One draft per seat; "Save" sends the twelve flags through
  * `window.quot3.seatRights`. A seat the server never configured is shown as the Staff preset ("Staff (default)") until it is saved.
  * Selectors must return raw values (Phase 92 rule).
  */

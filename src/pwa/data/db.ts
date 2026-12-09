@@ -7,7 +7,7 @@ import { isNativeApp } from '../native/platform'
 
 export const DB_NAME = 'quot3-phone'
 /** Bump only by adding a new upgrade step in `UPGRADES`; never edit a step that has shipped. */
-export const DB_VERSION = 2
+export const DB_VERSION = 3
 
 export interface IndexDef {
   readonly name: string
@@ -58,7 +58,24 @@ export const STORE_DEFS_V2 = {
   price_rows: { keyPath: 'id', indexes: [{ name: 'tab_idx', keyPath: ['tabId', 'idx'] }] }
 } as const satisfies Record<string, StoreDef>
 
-export const STORE_DEFS = { ...STORE_DEFS_V1, ...STORE_DEFS_V2 } as const satisfies Record<string, StoreDef>
+/**
+ * Stores created by upgrade step 3 (Phase 325, M27-14: FinTray on the phone). READ ONLY data that came from the office computer through `qt_fintray_pull`:
+ * `fintray_txn` = the `txn` body of a `fintray_txn` record (key = the record id), `fintray_meta` = the `meta` body of a `fintray_meta` record (key = the transaction id).
+ * Money is integer paise. The phone never writes these except by applying a pulled record, and deletes them all when the `seeFintray` right turns off.
+ */
+export const STORE_DEFS_V3 = {
+  fintray_txn: {
+    keyPath: 'id',
+    indexes: [
+      { name: 'occurredAt', keyPath: 'occurredAt' },
+      { name: 'dir', keyPath: 'dir' },
+      { name: 'accountLast4', keyPath: 'accountLast4' }
+    ]
+  },
+  fintray_meta: { keyPath: 'txnId', indexes: [] }
+} as const satisfies Record<string, StoreDef>
+
+export const STORE_DEFS = { ...STORE_DEFS_V1, ...STORE_DEFS_V2, ...STORE_DEFS_V3 } as const satisfies Record<string, StoreDef>
 
 export type StoreName = keyof typeof STORE_DEFS
 export const STORE_NAMES = Object.keys(STORE_DEFS) as StoreName[]
@@ -111,7 +128,8 @@ function createStores(db: IDBDatabase, defs: Record<string, StoreDef>): void {
 /** Upgrade steps by target version. A step may only ADD stores / indexes; data steps run inside the upgrade transaction. */
 const UPGRADES: Record<number, (db: IDBDatabase, tx: IDBTransaction) => void> = {
   1: (db) => createStores(db, STORE_DEFS_V1),
-  2: (db) => createStores(db, STORE_DEFS_V2)
+  2: (db) => createStores(db, STORE_DEFS_V2),
+  3: (db) => createStores(db, STORE_DEFS_V3)
 }
 
 export function runUpgrades(db: IDBDatabase, tx: IDBTransaction, oldVersion: number, newVersion: number): void {

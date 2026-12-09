@@ -57,7 +57,8 @@ async function startServices(): Promise<AppServices> {
       restore: { run: (onProgress) => runtime.restore(onProgress) }, // Phase 293
       onDataChanged: afterSave,
       refreshPriceRights: () => runtime.refreshPriceRights(),
-      payments: runtime.payments
+      payments: runtime.payments,
+      fintrayPush: runtime.fintrayPush
     }
   } catch (e) {
     const msg = e instanceof PhoneDbError ? e.message : `Could not start: ${e instanceof Error ? e.message : String(e)}`

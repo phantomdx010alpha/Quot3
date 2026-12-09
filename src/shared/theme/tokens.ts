@@ -27,6 +27,8 @@ export const TOKEN_NAMES: readonly string[] = [
   '--surface-glass', '--glass-blur', '--glass-border', '--bg-image',
   // Phase 165 (Themes 2.0): set by schema-2 gradients / effects (chrome only, defaults in the bare :root block)
   '--gradient-shell', '--gradient-panel', '--gradient-accent', '--accent-glow',
+  // Phase 321 (M27 D2): the FinTray pages (scoped by data-app="fintray"; defaults in the bare :root block, built from existing tokens)
+  '--fintray-credit', '--fintray-debit', '--fintray-banner-bg', '--fintray-row-hover', '--fintray-row-height',
   // neumorphic shadows
   '--shadow-light', '--shadow-dark', '--shadow-dist', '--shadow-blur', '--shadow-raised', '--shadow-inset', '--shadow-pressed',
   // shape

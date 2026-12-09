@@ -13,7 +13,8 @@ export const REPEAT_CHECK_MS = 6 * 60 * 60 * 1000
 export const FETCH_TIMEOUT_MS = 15 * 1000
 export const ROLLBACK_NOTE = 'The update did not start; the previous version was restored.'
 
-export interface WebManifest { format: 1; version: string; webUrl: string; sha256: string; minNative: number; apkUrl: string; schemaMax: number; notes: string }
+/** `apkSha256` / `apkSize` / `apkVersionCode` are OPTIONAL (Phase 316, M27-10): a manifest from before 316 has none and simply never auto-downloads. */
+export interface WebManifest { format: 1; version: string; webUrl: string; sha256: string; minNative: number; apkUrl: string; schemaMax: number; notes: string; apkSha256?: string; apkSize?: number; apkVersionCode?: number }
 export interface Installed { version: string; versionCode: number; schemaVersion: number | null }
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/
@@ -39,7 +40,13 @@ export function parseManifest(raw: unknown): WebManifest | null {
   if (typeof sha256 !== 'string' || !HEX64.test(sha256)) return null
   if (!Number.isInteger(m.minNative) || (m.minNative as number) < 1) return null
   if (!Number.isInteger(m.schemaMax) || (m.schemaMax as number) < 1) return null
-  return { format: 1, version, webUrl, sha256: sha256.toLowerCase(), minNative: m.minNative as number, apkUrl, schemaMax: m.schemaMax as number, notes: typeof notes === 'string' ? notes.slice(0, 500) : '' }
+  const out: WebManifest = { format: 1, version, webUrl, sha256: sha256.toLowerCase(), minNative: m.minNative as number, apkUrl, schemaMax: m.schemaMax as number, notes: typeof notes === 'string' ? notes.slice(0, 500) : '' }
+  // Phase 316: the three APK fields count only as a complete, valid set; anything else leaves them out and the manifest stays valid.
+  const { apkSha256, apkSize, apkVersionCode } = m
+  if (typeof apkSha256 === 'string' && HEX64.test(apkSha256) && Number.isInteger(apkSize) && (apkSize as number) >= 1 && (apkSize as number) <= 400 * 1024 * 1024 && Number.isInteger(apkVersionCode) && (apkVersionCode as number) >= 1) {
+    out.apkSha256 = apkSha256.toLowerCase(); out.apkSize = apkSize as number; out.apkVersionCode = apkVersionCode as number
+  }
+  return out
 }
 
 export type WebDecision =
@@ -103,7 +110,7 @@ export interface WebUpdaterDeps {
   readonly schemaVersion: () => Promise<number | null>
   /** A downloaded, verified bundle is ready: give the same banner handle as the service worker's. */
   readonly onReady: (h: UpdateHandle, info: { version: string; notes: string }) => void
-  readonly onNeedNative?: (apkUrl: string, version: string) => void
+  readonly onNeedNative?: (apkUrl: string, version: string, manifest: WebManifest) => void
   readonly onRollback?: (note: string) => void
   /** Phase 311: the status line. Called when a check starts and when it ends (and once with the versions read). */
   readonly onStatus?: (patch: Partial<UpdateStatus>) => void
@@ -163,7 +170,7 @@ export function createWebUpdater(d: WebUpdaterDeps): WebUpdater {
     const schemaVersion = await d.schemaVersion().catch(() => null)
     const decision = decideWebUpdate(manifest, { version: runningVersion, versionCode: info.versionCode, schemaVersion }, store.get(FAILED_KEY))
     if (decision.kind === 'up-to-date') return { kind: 'up-to-date' }
-    if (decision.kind === 'need-native') { d.onNeedNative?.(decision.apkUrl, decision.version); return decision }
+    if (decision.kind === 'need-native') { d.onNeedNative?.(decision.apkUrl, decision.version, manifest); return decision }
     if (decision.kind === 'schema-refused') return { kind: 'refused', why: 'schema' }
     if (decision.kind === 'invalid') return { kind: 'refused', why: 'invalid' }
     if (staged === manifest.version) return { kind: 'staged', version: manifest.version } // already downloaded and shown
@@ -221,14 +228,43 @@ export async function startAppUpdater(o: { onReady: WebUpdaterDeps['onReady']; o
   const [{ createCapgoUpdater }, { loadNativePorts }] = await Promise.all([import('./updaterPlugin'), import('./ports')])
   const ports = await loadNativePorts()
   const port = createCapgoUpdater()
-  const u = createWebUpdater({ port, appInfo: () => ports.appInfo(), onStatus: setUpdateStatus, ...o })
+  // Phase 316 (M27-11): when the manifest says a newer APK is needed, hand it to the automatic download (it downloads and checks the file; the person taps Install).
+  let apk: import('./apkUpdate').ApkUpdater | null = null
+  let why: 'start' | 'timer' | 'resume' | 'button' = 'start'
+  const { onNeedNative, ...rest } = o
+  const u = createWebUpdater({
+    port, appInfo: () => ports.appInfo(), onStatus: setUpdateStatus, ...rest,
+    onNeedNative: (url, version, manifest) => { onNeedNative?.(url, version, manifest); const w = why; why = 'timer'; void apk?.check(w, manifest) }
+  })
   // Phase 311: the status line starts with the versions (before the first check, 45 s after start). A failure here only leaves them unknown.
   try {
     const [info, cur] = await Promise.all([ports.appInfo(), port.current()])
     setUpdateStatus({ webVersion: compareVersions(cur.version, '0.0.0') !== null ? cur.version : info.version, appFileVersion: info.version, nativeLevel: info.versionCode })
   } catch { setUpdateStatus({}) }
-  setUpdateActions({ check: () => { void u.check() }, openApk: (url) => { void openApkFile(url) } })
+  try { apk = await (await import('./apkUpdateStart')).startApkUpdates({ installedVersionCode: async () => (await ports.appInfo()).versionCode }) } catch { apk = null }
+  setUpdateActions({
+    check: () => { why = 'button'; void u.check() },
+    openApk: (url) => { void openApkFile(url) },
+    ...(apk ? { installApk: () => { void apk!.tapInstall() }, getApkPrefs: () => apk!.prefs(), setApkPrefs: (p) => { void apk!.setPrefs(p) } } : {})
+  })
   u.start()
+  // Resume and network change: re-check (at most once per 30 s), re-verify a kept file, continue after the "Install unknown apps" screen.
+  let lastResume = 0
+  const onVisible = (): void => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+    void apk?.onResume()
+    const t = Date.now()
+    if (t - lastResume >= 30 * 1000) { lastResume = t; why = 'resume'; void u.check() }
+  }
+  const onOnline = (): void => { void apk?.onNetwork() }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
+  if (typeof window !== 'undefined') window.addEventListener('online', onOnline)
+  const stopBase = u.stop.bind(u)
+  u.stop = (): void => {
+    stopBase(); apk?.stop()
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
+    if (typeof window !== 'undefined') window.removeEventListener('online', onOnline)
+  }
   currentUpdater = u
   return u
 }

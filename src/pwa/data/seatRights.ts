@@ -78,6 +78,27 @@ export function publishSeatRights(s: SeatRightsSnapshot): void {
   if (same) return
   current = s
   for (const cb of [...listeners]) cb()
+  if (fintrayDataMustGo(s)) runFintrayCleaner()
+}
+
+// ---- Phase 324 (M27-7): the FinTray right turned OFF -> the phone removes what it downloaded -------------------------------
+
+/** Answers that really come from the server (or from a server that has no rights): only these may remove local FinTray data. "No answer yet" and an offline cached answer never delete anything. */
+const SERVER_CONFIRMED: ReadonlySet<SeatRightsSource> = new Set<SeatRightsSource>(['admin', 'default_staff', 'server_unaware'])
+/** Pure: must this phone drop its local FinTray data? True only when the flag is off in a server-confirmed answer (seat 1 never loses it). */
+export function fintrayDataMustGo(s: Pick<SeatRightsSnapshot, 'flags' | 'source'>): boolean {
+  return s.flags.seeFintray !== true && SERVER_CONFIRMED.has(s.source)
+}
+let fintrayCleaner: (() => void | Promise<void>) | null = null
+/** Phase 325 registers the real cleaner (delete `fintray_*` rows, `fintraySeq` = 0, `qt_push_token_delete`). Until then there is no FinTray store on the phone, so nothing is registered. Returns the unregister function. */
+export function setFintrayCleaner(fn: (() => void | Promise<void>) | null): () => void {
+  fintrayCleaner = fn
+  return () => { if (fintrayCleaner === fn) fintrayCleaner = null }
+}
+function runFintrayCleaner(): void {
+  const fn = fintrayCleaner
+  if (fn === null) return
+  try { void Promise.resolve(fn()).catch(() => undefined) } catch { /* the next rights refresh tries again */ }
 }
 export function subscribeSeatRights(cb: () => void): () => void { listeners.add(cb); return () => void listeners.delete(cb) }
 

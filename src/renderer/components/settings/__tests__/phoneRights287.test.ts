@@ -25,9 +25,9 @@ beforeEach(() => { list.mockReset(); set.mockReset(); useSeatRightsStore.getStat
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; delete (window as unknown as { quot3?: unknown }).quot3 })
 
 describe('Phase 287 Phone rights block', () => {
-  it('shows the eleven toggles in plain words, the three presets, the honest limit and the apply note', async () => {
+  it('shows the twelve toggles in plain words, the three presets, the honest limit and the apply note', async () => {
     await show([row(1), row(2)], 2)
-    expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(11)
+    expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(12)
     for (const f of SEAT_RIGHT_FLAGS) expect(host.textContent).toContain(SEAT_RIGHT_LABELS[f])
     for (const p of ['Full', 'Staff', 'Viewer']) expect(q(`[data-testid=phr-preset-${p}]`)).not.toBeNull()
     expect(q('[data-testid=phr-limit]').textContent).toBe(SEAT_RIGHTS_HONEST_LIMIT)

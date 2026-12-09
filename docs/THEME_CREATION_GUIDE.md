@@ -214,3 +214,8 @@ Design advice: keep `intensity` at 0.6 or less so text on the page stays readabl
 **Not possible in v2 (say so if asked):** images / `url()`, custom shaders or scripts, font files, effects on the grid or print, per-page backgrounds. Sharing a theme between PCs (Phases 170-171) uses this same JSON, so a theme must be valid on its own (no references to files on one PC).
 
 **Checker:** the same command as section 5 now also prints the v2 summary (`v2 sections: gradients=3 fonts=2 ...`) and checks that `--text-primary` has contrast >= 4.5 on every `shell` / `panel` gradient stop and `--text-on-accent` on every `accent` stop (6-digit hex stops only). Run it once per theme.
+
+
+## FinTray tokens (Phase 321)
+
+Five optional tokens style the FinTray pages: `--fintray-credit` (money in, default `var(--ok)`), `--fintray-debit` (money out, default `var(--danger)`), `--fintray-banner-bg` (status strip, default `var(--surface-inset)`), `--fintray-row-hover` (row highlight, default `var(--grid-active-row-bg)`) and `--fintray-row-height` (default `52px`). They have defaults in the bare `:root` block built from existing tokens, so every theme works with no change. A theme file MAY set them like any other token (data only). The theme format, presets and scenes did not change; `tools/check-theme.mjs` needed no edit.

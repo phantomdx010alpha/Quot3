@@ -4,7 +4,7 @@
  *  and one `ix_<index>` text column per index (NULL when the record has no valid index key, exactly as an IndexedDB index skips it).
  *  Versioning: `PRAGMA user_version`. Steps are ADD-ONLY (new tables / indexes); a step that has shipped is never edited.
  *  Pure SQL strings + the `SqlExec` port: no native or Node import here. */
-import { DB_VERSION, STORE_DEFS_V1, STORE_DEFS_V2, PhoneDbError, type StoreDef } from '../db'
+import { DB_VERSION, STORE_DEFS_V1, STORE_DEFS_V2, STORE_DEFS_V3, PhoneDbError, type StoreDef } from '../db'
 import type { SqlExec } from './sqlStore'
 
 /** The schema version this app writes. Equal to the IndexedDB `DB_VERSION` on purpose: one list of stores, one version number. */
@@ -34,7 +34,8 @@ export function createStatements(defs: Readonly<Record<string, StoreDef>>): stri
 /** Upgrade steps by target version. ADD-ONLY: never edit a step that has shipped; new stores / indexes go in a new step. */
 export const SQL_UPGRADE_STEPS: readonly { readonly version: number; readonly statements: readonly string[] }[] = [
   { version: 1, statements: createStatements(STORE_DEFS_V1) },
-  { version: 2, statements: createStatements(STORE_DEFS_V2) }
+  { version: 2, statements: createStatements(STORE_DEFS_V2) },
+  { version: 3, statements: createStatements(STORE_DEFS_V3) } // Phase 325: FinTray (read-only on the phone)
 ]
 
 export async function readUserVersion(exec: SqlExec): Promise<number> {

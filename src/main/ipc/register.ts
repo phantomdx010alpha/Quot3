@@ -21,6 +21,8 @@ import type { LegacyWatchService } from '../services/legacyWatchService'
 import type { LegacyWatchApply } from '../services/legacyWatchApply'
 import type { LegacyImportService } from '../services/legacyImportService'
 import { backupHandlers } from './backup'
+import { fintrayHandlers } from './fintray'
+import type { FintrayService } from '../fintray/service'
 import { publisherHandlers, wipeHandlers, type PublisherPorts } from './wipe'
 import type { WipeService } from '../services/wipeService'
 import { bootstrapHandlers } from './bootstrap'
@@ -78,6 +80,8 @@ import type { ImageService } from '../services/imageService'
 import type { PrintService } from '../services/printService'
 
 export interface IpcContext {
+  /** Phase 320 (M27-3): FinTray (desktop only; absent when its database could not be opened, and in tests that do not need it). */
+  fintray?: FintrayService
   /** Phase 198: the games catalogue and the per-PC state (absent in tests that do not need it). */
   games?: GamesPorts
   /** Phase 223 (M22): the local AI service (absent in tests that do not need it). */
@@ -224,6 +228,7 @@ export function registerIpc(ctx: IpcContext): void {
     ...themeHandlers(ctx.themes, ctx.themeShare),
     ...(ctx.games ? gamesHandlers(ctx.games) : {}),
     ...(ctx.ai ? aiHandlers(ctx.ai) : {}),
+    ...(ctx.fintray ? fintrayHandlers(ctx.fintray) : {}),
     ...(ctx.master ? masterHandlers(ctx.master) : {}),
     ...(ctx.seatRights ? seatRightsHandlers(ctx.seatRights) : {}),
     ...settingsHandlers(ctx.settings),

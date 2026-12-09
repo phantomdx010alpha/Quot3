@@ -1,4 +1,4 @@
-import { House, PlusCircle, ClockCounterClockwise, UsersThree, ListMagnifyingGlass, GameController, GearSix, Tag, type Icon as PhosphorIcon } from '@phosphor-icons/react'
+import { House, PlusCircle, ClockCounterClockwise, UsersThree, ListMagnifyingGlass, GameController, GearSix, Tag, Bank, type Icon as PhosphorIcon } from '@phosphor-icons/react'
 import { ROUTES, type RoutePath } from '@shared/routes'
 import type { ActionId } from '@shared/shortcuts'
 
@@ -20,6 +20,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { path: ROUTES.pricelist, label: 'Price List', action: 'nav.pricelist', icon: Tag },
   // Phase 202 (M19): shown only while `games.enabled` is on (see `visibleNavItems`).
   { path: ROUTES.games, label: 'Games', action: 'nav.games', icon: GameController },
+  // Phase 321 (M27): FinTray has its own shell; the rail entry opens Today.
+  { path: ROUTES.fintray, label: 'FinTray', action: 'nav.fintray', icon: Bank },
   { path: ROUTES.settings, label: 'Settings', action: 'nav.settings', icon: GearSix }
 ]
 

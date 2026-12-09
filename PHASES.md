@@ -3006,3 +3006,152 @@ Read `docs/MILESTONE16_DESIGN.md` before any Phase 165–172 (owner's rules and 
 **Depends on:** 312 and the owner's filled `docs/M26_OWNER_CHECKLIST.md`. Skip if there is no report.
 **In scope:** only what the report lists; if the list is long, do the first items that fit one free session and log the rest as the next fix pack. Never loosen the security rules of 10s / 10t / 10u.
 **Version:** no bump by itself. **How to verify:** typecheck once; the named tests of the touched code; NO FULL SUITE.
+
+## MILESTONE 27 — FinTray inside Quot3, phone view + notifications, automatic APK download (Phases 314–328)
+**Planned 2026-12-07** (docs only; nothing built, run or tested). Design: `docs/MILESTONE27_DESIGN.md` (binding); rules: `CLAUDE_MUST_READ.md` section 10v and the "ONE PHASE PER SESSION" block at its top. Phase 188 and Phase 69 remain separate. Read from the **0.1.68** code and **FinTray 1.0.2** (reference copy: `docs/reference/fintray/`, git-ignored, private fixtures, never imported, never edited). Owner asks, in his words: put the FinTray app inside Quot3 with its own tray icon and its own FinTray-like UI; fetch Gmail from whichever exe is up first (exe only); fix the first-run "missed mails while the PC was off" gap; one view permission for the PWA and the app; FinTray in the PWA and the app; notifications in the app only (Firebase if free), none in the PWA; a full import of FinTray; the Android app downloads new versions by itself and the user only taps Install; reference folder in the zip.
+**Exit criteria:** (1) FinTray runs inside the exe with every feature in `MILESTONE27_DESIGN.md` section 4, its own `/fintray` UI, own tray icon, alert card window, and the owner's old FinTray data imported with counts shown; (2) two or more exes can fetch the same mailbox without duplicates (deterministic ids) and the "While you were away" summary appears after an off period; (3) with the opt-in toggle ON, transactions sync to phones through the existing shared notebook (new record kinds), raw e-mails never leave the PC; (4) `seeFintray` is a seat flag, default OFF for staff seats, filtered on the server, honoured by the PWA and the app; (5) the Android app shows a read-only FinTray view, local notifications while alive and an FCM push when closed, none in the PWA; (6) the Android app downloads a newer APK by itself (Wi-Fi only by default), verifies SHA-256, notifies "ready - tap to install" and opens Android's installer; (7) typecheck clean + the named tests; the owner's device checklist exists with every box EMPTY.
+**Standing rules for every Phase 314-328:** section 10v; **ONE PHASE = ONE FREE SESSION**; edits to shared files small and additive, tests updated not deleted; contract first (Phase 314 writes it into `API_CONTRACTS.md`); NO FULL TEST SUITE; list what you ran and did NOT run; [A] / [CHECK] stated; tokens only; Phosphor only; no emoji; FinTray money = integer paise inside FinTray only; never log bank data, App Passwords, push tokens or keys; real Gmail / Android / Firebase / Supabase never "verified"; the owner's FinTray fixtures are private (invented examples in tests).
+
+| # | Type | Title | Version |
+|---|---|---|---|
+| 314 | D | **DONE 2026-12-07** M27 contract freeze (docs only): answers to the open questions, supersessions, record kinds, seat flag, manifest (format 1 + 3 fields, NOT format 2), FCM contract, plugin pins, phase versions | no bump |
+| 315 | E | **DONE 2026-12-08** Native bundle: installer plugin, local notifications, push client, Firebase files via CI secret, manifest / FileProvider / channel / icon, `nativeSince` + RELEASE C | bump to 0.1.69 [A] |
+| 316 | E | Automatic APK download: manifest + 3 optional APK fields (format stays 1), pure state machine, downloader, SHA-256, "ready - tap to install" notification + banner, settings | bump to 0.1.70 [A] |
+| 317 | E | FinTray core port: pure `shared/fintray` (parsers, rules, money, dates, insights, alert text) + database migration + repo, ported tests | bump to 0.1.71 [A] |
+| 318 | E | Importer of the owner's existing FinTray data (db, config, rules) with counts and backup | no bump |
+| 319 | E | Mail engine port + catch-up fix ("While you were away", resume trigger, first-run scan, rescan) | no bump |
+| 320 | E | Main wiring: IPC (zod), settings, vault, scheduler / backup, background mode, second tray icon, alert card window | bump to 0.1.72 [A] |
+| 321 | E | FinTray desktop UI 1: shell, route, side rail, shortcuts / palette, Today + History | no bump |
+| 322 | E | FinTray desktop UI 2: Settings pages, first-run wizard, Insights, Import / Export + RELEASE | bump to 0.1.73 [A] |
+| 323 | E | Sync 1: opt-in toggle, `fintray_txn` / `fintray_meta` records, deterministic ids, SQL 24 (kinds, push gate, `sn_pull` filter, `qt_fintray_pull`), desktop push / apply | bump to 0.1.74 [A] |
+| 324 | E | `seeFintray` seat flag (SQL 25; the server pull filter is in 323's SQL 24) + seat panel / Profile words | bump to 0.1.75 [A] |
+| 325 | E | Phone store (both drivers, `DB_VERSION` 3) + read-only FinTray pages | bump to 0.1.76 [A] |
+| 326 | E | FCM sender in the exe (SQL 26 tokens) + phone notification handling (local + push) | bump to 0.1.77 [A] |
+| 327 | G | Milestone 27 QA gate, owner checklist, release | bump to 0.1.78 [A] |
+| 328 | E | Fix pack from the owner's report (only if needed) | no bump |
+
+## Phase 314 — M27 contract freeze [D]
+**STATUS: DONE 2026-12-07 (docs only).** The frozen contract is `API_CONTRACTS.md` "Milestone 27" (M27-0 to M27-17); corrections to this plan are in M27-0 (C1-C11) and `docs/MILESTONE27_DESIGN.md` section 11; pins in `DEPENDENCY_VERSIONS.md`; the owner steps in `docs/M27_OWNER_CHECKLIST.md`. **Read M27-0 before any of 315-328: where this file and M27 differ, M27 wins.**
+**Goal:** Freeze every decision the E phases need so none re-thinks the design; record the owner's answers to the open questions; pin the native plugins and Firebase facts from their CURRENT docs.
+**Depends on:** `docs/MILESTONE27_DESIGN.md`. **DOCS ONLY: no code, no typecheck, no tests, no npm install.**
+**In scope:** (a) apply the owner's answers to design section 9 (any [A] he flips); (b) read the REST of `docs/reference/fintray/src/renderer/*` and `src/main/*` not yet read in planning, and extend design section 4 with anything missing; (c) read the CURRENT docs of `@capacitor/push-notifications`, `@capacitor/local-notifications`, Android `PackageInstaller` / `FileProvider` / `REQUEST_INSTALL_PACKAGES`, FCM HTTP v1, `imapflow`, `mailparser`; `npm pack` into a scratch folder and READ, never install; write exact pins to `DEPENDENCY_VERSIONS.md`; check licences (`docs/THIRD_PARTY_AI.md` style note); (d) freeze in `API_CONTRACTS.md` "Milestone 27": FinTray tables + migration number, IPC channels (zod), settings schema, the two record kinds + deterministic id rule + payloads + `min_reader_ver`, the `seeFintray` flag across `shared/seatRights`, SQL `qt_rights_norm` and the pull filter, manifest format 2, the downloader state machine, the FCM request / token table / collapse-key rule, the `PhoneStore` additions + `DB_VERSION`, entry points on the phone; (e) re-check SQL numbers (`24`-`26`) against `supabase/sql`; (f) write the import-boundary rule (no source imports `docs/reference/fintray`) as a test spec; (g) list the exact owner steps for Firebase (project, `google-services.json`, service account, GitHub secret) into `docs/M27_OWNER_CHECKLIST.md` (all boxes EMPTY); (h) assign the version of each E phase.
+**Out of scope:** any code, any install, any workflow edit.
+**Key files:** `docs/MILESTONE27_DESIGN.md`, `docs/reference/fintray/README_REFERENCE.md` and the files it maps, `API_CONTRACTS.md` (append), `DEPENDENCY_VERSIONS.md` (append), `src/shared/seatRights/*` (read), `supabase/sql/12_records.sql` + `23_seat_rights.sql` (read), `src/pwa/native/webUpdate.ts` (read), `tools/make-web-manifest.mjs` (read), `GITHUB_UPDATE_PUSH.md` (read).
+**Version:** no bump. **How to verify:** read-through; every E phase's inputs exist in `API_CONTRACTS.md`; pins written; no source file changed.
+
+## Phase 315 — Native bundle + RELEASE C [E]
+**STATUS: DONE 2026-12-08** (code written; Gradle build, real install and real notification NOT verified; no version bump, see `API_CONTRACTS.md` M27-12 corrections and `GITHUB_UPDATE_PUSH.md` 14a).
+**Goal:** Put EVERY native change in ONE APK so it is the last one the owner installs by hand.
+**Depends on:** 314; the owner has supplied `google-services.json` (git-ignored) as a GitHub secret per `M27_OWNER_CHECKLIST.md`. If the owner has not done the Firebase steps, build everything else, leave push behind a build flag, log it.
+**In scope:** (a) install the pinned push and local-notification plugins once, `--save-exact --ignore-scripts` (`DEPENDENCY_VERSIONS.md`); (b) a small own Capacitor plugin `ApkInstaller` (Android only, `android/app/src/main/java/...`): `download(url, sha256, size, onlyWifi)` using a resumable HTTP download to app-private storage, `verify`, `install()` through `FileProvider` + install intent, `canRequestInstall()`, `openInstallSettings()`; (c) `AndroidManifest.xml`: `POST_NOTIFICATIONS`, `REQUEST_INSTALL_PACKAGES`, `FileProvider` + `file_paths.xml`, notification icon and default channel meta-data; Google Services Gradle plugin applied only when `google-services.json` exists; (d) JS shim `src/pwa/native/{push,notifications,apkInstaller}.ts`, lazy-imported only when `isNativeApp()`, with browser no-op stubs; (e) CI: `release.yml` Android job writes `google-services.json` from a secret (the ONE allowed edit; desktop steps untouched); (f) bump `app-native.json` `nativeSince` to 169 (versionCode of 0.1.69) and add `android/app/google-services.json` and `*service-account*.json` to `.gitignore`; (g) `GITHUB_UPDATE_PUSH.md` section for RELEASE C: tell the owner plainly this APK must be installed by hand once.
+**Out of scope:** download logic (316), any FinTray code, FCM sending, an in-app silent install, a background / WorkManager download job (closed in 314, M27-0 C6). **Frozen inputs:** `API_CONTRACTS.md` M27-12 (plugin API, manifest, permissions, provider, Gradle, shims) and M27-13 (channels, token flow).
+**Key files:** `package.json`, `package-lock.json`, `capacitor.config.ts` (add plugin blocks only; NEVER change `appId` / `androidScheme` / hostname), `android/**`, `.github/workflows/release.yml`, `app-native.json`, `src/pwa/native/*` (new files), `DEPENDENCY_VERSIONS.md`, `GITHUB_UPDATE_PUSH.md`.
+**Version:** bump [A] (RELEASE C). **How to verify:** typecheck once; new pure tests for the shims' no-op / platform guards; `importBoundaries`, `classicParity`. NOT verified: the Gradle build, a real install, a real notification (owner checklist).
+
+## Phase 316 — Automatic APK download [E]
+**STATUS: DONE 2026-12-08** (code written; typecheck + named tests green; a real download / verify / install across two real releases NOT verified; no version bump, step (e) the periodic native check is NOT built: standing gap, see `PHASE_STATUS.md`).
+**Goal:** The app downloads a newer APK by itself; the user only taps Install.
+**Depends on:** 315 installed on the owner's phone.
+**In scope:** (a) manifest stays `format: 1` and gains the optional `apkSha256`, `apkSize`, `apkVersionCode` (M27-10; a `format: 2` would freeze every installed app, C1) in `tools/make-web-manifest.mjs` (+ test) and the CI step that computes them; format 1 readers keep working; (b) pure state machine `src/shared/appUpdate/*` (idle, checking, downloading, verifying, ready, failed; Wi-Fi-only rule; retry / resume; "one file kept"; clock and network are inputs) with a thorough test; (c) wire into `webUpdate.ts` (new file where possible): check on start +45 s, every 6 h, on resume, and the button; (d) local notification "Quot3 X.Y.Z is ready - tap to install" + the banner / status line words in `updateStatus.ts`; tapping opens the installer; first-time "Install unknown apps" explanation + deep link; (e) OPTIONAL periodic native check about every 12 h; if it fails twice or does not fit, log it as a standing gap; (f) Settings row: "Download updates automatically" (default ON) and "Also use mobile data" (default OFF); (g) words: never "installed automatically"; the user always taps Install.
+**Out of scope:** silent install, desktop changes, PWA.
+**Key files:** `tools/make-web-manifest.mjs`, `tools/__tests__/*`, `src/shared/appUpdate/*` (new), `src/pwa/native/webUpdate.ts`, `src/pwa/platform/updateStatus.ts`, `src/pwa/ui/{AboutPage,UpdateStatusView,Settings}.tsx` (one row, plain classes), `.github/workflows/release.yml` (only the manifest step, only if 315 did not), `GITHUB_UPDATE_PUSH.md`.
+**Version:** bump [A] (web release D). **How to verify:** typecheck once; the new state-machine test, `webUpdate`, `updateStatus311`, `profile295`, `classicParity`, `importBoundaries`. NOT verified: a real download / verify / install across two real releases (owner checklist).
+
+## Phase 317 — FinTray core port [E]
+**STATUS: DONE 2026-12-08** (pure core, `fintray.db` migrations + repo, tests and boundary rules written; typecheck + named tests green; no version bump: project rule; the real-sample local run and Electron-ABI use of `better-sqlite3` NOT verified; see `PHASE_STATUS.md`).
+**Goal:** FinTray's brain inside Quot3, same behaviour, tested.
+**Depends on:** 314.
+**In scope:** (a) pure TypeScript in `src/shared/fintray/*` from `docs/reference/fintray/src/core/*` (money in integer paise, IST dates, text, parsers, rules, reparse, insights, alert policy + card text): keep logic identical, convert to TS, add types; (b) migrations `0001_init` / `0002_review` as TypeScript strings in `src/main/fintray/db/migrations.ts` for the SEPARATE `fintray.db` (M27-0 C4 / D18, M27-2), triggers (permanent history), FTS; (c) `src/main/fintray/db/*` repo over `better-sqlite3` (same shape as FinTray's repo); (d) tests ported from `docs/reference/fintray/tests/core/*` to vitest using SMALL INVENTED samples (the real-sample run is an optional local script); (e) `importBoundaries` extended: nothing imports `docs/reference/fintray`.
+**Out of scope:** mail, UI, IPC, import tool, sync.
+**Key files:** `docs/reference/fintray/src/core/**`, `docs/reference/fintray/tests/core/**` (read), `src/main/db/migrate.ts` + `schema.ts` (read patterns), `API_CONTRACTS.md` M27.
+**Version:** bump [A]. **How to verify:** typecheck once; the new fintray test files only; the settings-schema / migration tests that could conflict.
+
+## Phase 318 — Importer of the owner's FinTray data [E]
+**Goal:** Nothing the owner already collected is lost.
+**Depends on:** 317.
+**In scope:** `src/main/fintray/import/*`: open the old `fintray.db` read-only (copy first), read `config.json` / `rules.json`, map to Quot3 tables and settings, idempotent on `sha256`, one transaction per batch, one `pre-import` backup, counts before / after returned to the UI, never touch the source, App Password NOT imported (the wizard asks). Tests with a tiny synthetic old-format db.
+**Out of scope:** UI (322), mail.
+**Key files:** `docs/reference/fintray/src/core/db/*`, `docs/reference/fintray/src/main/settingsStore.js` (read), `src/main/fintray/db/*`, `src/main/services/backupService.ts` (read).
+**Version:** no bump. **How to verify:** typecheck once; the new import test only. NOT verified: a run on the owner's real file.
+
+## Phase 319 — Mail engine port + catch-up fix [E]
+**Goal:** Gmail IDLE inside Quot3, and no silent gap after the PC was off.
+**Depends on:** 317; ideally the owner's FinTray log (question 4). If it is missing, implement design D6 anyway and say the cause is unproven.
+**In scope:** (a) pin and install `imapflow` / `mailparser` once; (b) port `listener`, `fetcher`, `mime`, `auth`, worker into `src/main/fintray/mail/*` (injectable client and clock, fake-client tests ported); (c) D6: scan on start / `powerMonitor` resume / unlock / reconnect, "While you were away" digest instead of silent drop, first-run scan-from date with progress, "Rescan since..."; (d) per-device cursors; (e) the sender gate and OTP / login never-stored rules intact.
+**Out of scope:** UI, tray, IPC wiring (320).
+**Key files:** `docs/reference/fintray/src/mail/*`, `src/main/worker.js`, `alertPolicy.js` (read), `docs/reference/fintray/tests/mail/*`, `src/main/services/backgroundElectron.ts` (read for `onWake`).
+**Version:** no bump. **How to verify:** typecheck once; the ported mail tests + the new away-digest test. NOT verified: real Gmail (port 993 is not reachable from the sandbox).
+
+## Phase 320 — Main wiring [E]
+**STATUS: DONE 2026-12-08** (code written; typecheck per project + named tests green; tray, card window, autostart, preload build and real Gmail NOT verified; no version bump, see `PHASE_STATUS.md`).
+**Goal:** FinTray runs inside the exe, headless but complete.
+**Depends on:** 317-319.
+**In scope:** zod-validated IPC (`fintray:*`) and the preload bridge `window.quot3.fintray`; settings schema + service (all FinTray settings, nothing secret); vault storage of the App Password via the existing secret store; scheduler (backup, daily summary); background-mode hookup (FinTray on = background mode on, in plain words); the SECOND tray icon + menu; the alert card window (frameless, CSP, sandbox); start / stop / pause / check now; status events.
+**Out of scope:** pages (321-322), sync.
+**Key files:** `src/main/index.ts`, `src/main/ipc/*`, `src/preload/*`, `src/main/services/{settingsService,backgroundService,backgroundElectron}.ts`, `src/shared/settings*`, FinTray `src/main/{tray,alertCard,scheduler}.js` (read).
+**Version:** bump [A]. **How to verify:** typecheck once; new IPC schema test, settings test, the tray-model test; background / settings tests that could conflict. NOT verified: tray icon, card window, autostart on real Windows.
+
+## Phase 321 — FinTray desktop UI 1 [E]
+**Goal:** The FinTray look and the pages the owner uses every day.
+**Depends on:** 320.
+**In scope:** `/fintray/*` route, own shell and scoped tokens, side-rail entry, shortcuts + palette entries, Today and History pages (search, filters, notes, categories, tags, hide, export), status banner (last OK, reconnecting, auth failed), first-use empty states; perf: virtualised list, no whole-list re-render.
+**Out of scope:** Settings pages, wizard, Insights, Import UI (322).
+**Key files:** `src/renderer/pages/*`, `src/renderer/components/layout/{SideRail,navItems}.ts*`, `src/shared/shortcuts.ts`, `src/renderer/styles/tokens.css` (new tokens + defaults), the FinTray `renderer/history/*` (read).
+**Version:** no bump. **How to verify:** typecheck once; the new model tests, shortcut registry test, theme parity test, nav tests. NOT verified: how it looks on a real screen.
+
+## Phase 322 — FinTray desktop UI 2 + RELEASE [E]
+**Goal:** Everything else in the FinTray screens, then a release the owner can run.
+**Depends on:** 321.
+**In scope:** Settings pages (email / server / senders / folder, alerts, accounts and nicknames, backup, autostart, backfill date, rules editor), the first-run wizard (test login, scan-from date, import), Insights, Import my FinTray data screen (counts), Export; the "Share FinTray with my other devices" toggle shown but disabled until 323; `docs/M27_OWNER_CHECKLIST.md` desktop section.
+**Out of scope:** sync, phone.
+**Key files:** `src/renderer/pages/fintray/*`, `src/renderer/components/settings/*`, FinTray `renderer/settings/*` (read), `GITHUB_UPDATE_PUSH.md`.
+**Version:** bump [A]. **How to verify:** typecheck once; the new tests only. NOT verified: real use.
+
+## Phase 323 — Sync 1: opt-in sharing [E]
+**STATUS: DONE 2026-12-09** (in-memory server only; SQL 24 never run; no version bump).
+**Goal:** Two exes and (later) phones see the same transactions, with no duplicates.
+**Depends on:** 320, 322.
+**In scope:** SQL `24_fintray_records.sql` (WRITE ONLY, never run); record kinds `fintray_txn` / `fintray_meta`; deterministic ids; canonical payload + `min_reader_ver`; outbox / push / apply on the desktop through the existing engine (no second sync path); the toggle (default OFF); "only on this computer" counts; tests with the fake transport; static SQL test.
+**Out of scope:** seat flag (324), phone (325), push (326).
+**Key files:** `src/shared/sync/*`, `src/main/sync/*`, `supabase/sql/12_records.sql` + `15_rpcs.sql` (read), `docs/SUPABASE_MIGRATIONS.md` (append the new checklist item).
+**Version:** bump [A]. **How to verify:** typecheck once; the new sync tests, the SQL static test, the outbox / codec tests that could conflict. NOT verified: a real Supabase.
+
+## Phase 324 — `seeFintray` + server filter [E]
+**STATUS: DONE 2026-12-09** (SQL 25 written, never run; in-memory server and unit tests only; no version bump). The phone-side deletion is a hook only (`setFintrayCleaner`); Phase 325 registers the real cleaner.
+**Goal:** One permission, enforced where it matters.
+**Depends on:** 323.
+**In scope:** the 12th flag across `shared/seatRights/*`, desktop seat panel, phone Profile words; SQL `25_fintray_rights.sql` (new numbered file: `qt_rights_norm` / `qt_rights_flags` with the 12th key ONLY; the pull filter and `qt_fintray_pull` live in SQL 24, Phase 323, M27-8); the two `effectiveRights` branches and their tests change as listed in M27-7; default OFF for seats other than 1; phone deletes local FinTray data when the flag turns off; honest-limit sentence updated.
+**Out of scope:** phone pages (325).
+**Key files:** `src/shared/seatRights/*`, `src/main/services/seatRightsService.ts`, `src/renderer/components/settings/*` (seat panel), `src/pwa/ui/{ProfilePage,useSeatRights}.ts(x)`, `supabase/sql/23_seat_rights.sql` (read).
+**Version:** bump [A]. **How to verify:** typecheck once; the seatRights tests, the new SQL static test, the Profile tests. NOT verified: a real Supabase.
+
+## Phase 325 — Phone store + read-only pages [E]
+**Goal:** The PWA and the app can read FinTray, only with permission.
+**Depends on:** 323, 324.
+**In scope:** `PhoneStore` additions in BOTH drivers (`DB_VERSION` 3, `schemaMax`), applier for the two kinds, read-only pages (Today, History, detail, search) behind `seeFintray`, entry from Settings / Profile (NOT a tab, NOT a Home card [A]); no edit paths; contract tests on both drivers; `classicParity` must pass unchanged (if it would not: STOP and ask).
+**Out of scope:** notifications (326).
+**Key files:** `src/pwa/data/*`, `src/pwa/data/sqlite/*`, `src/pwa/sync/applier.ts`, `src/pwa/ui/*` (new files), `src/pwa/router.ts`.
+**Version:** bump [A]. **How to verify:** typecheck once; the store contract tests, the new applier / page-model tests, `classicParity`, `importBoundaries`. NOT verified: a real phone.
+
+## Phase 326 — FCM sender + phone notifications [E]
+**STATUS: DONE 2026-12-09** (exe sender, SQL 26 written never run, phone controller + pull hook + Profile button + tap-to-open, tests with fake FCM / fake token store / fake native ports; typecheck clean; a real push on a real phone, a real Firebase project and a real Supabase were NOT verified; see the bottom entry of `PHASE_STATUS.md`). No version bump (the owner's rule: only the gate bumps; the table says 0.1.77 is assigned at Phase 327).
+**Goal:** The app tells the owner about a new transaction.
+**Depends on:** 315, 325, and the owner's Firebase files.
+**In scope:** SQL `26_fintray_push.sql` (token table, WRITE ONLY); phone: ask permission, register, upload its token only if `seeFintray`; exe: service-account key in the vault, OAuth token, FCM HTTP v1 send with the record id as collapse key, prune dead tokens, generic text [A]; phone: local notification from sync while alive, de-dup by record id, tap opens the transaction; PWA: nothing.
+**Out of scope:** amount-in-notification through a native service, iOS.
+**Key files:** `src/main/fintray/push/*` (new), `src/pwa/native/{push,notifications}.ts`, `src/pwa/sync/*`, `supabase/sql/*`.
+**Version:** bump [A]. **How to verify:** typecheck once; new tests with a fake FCM transport and fake token store. NOT verified: a real push on a real phone.
+
+## Phase 327 — Milestone 27 QA gate (release gate) [G]
+**STATUS: DONE 2026-12-09** (typecheck clean; named tests green; version 0.1.78 [A], `nativeSince` 169, no tag; nothing real verified; see the bottom entry of `PHASE_STATUS.md`).
+**Goal:** Close M27.
+**Depends on:** 314-326.
+**In scope:** typecheck once + the named test files of 314-326; reconcile `PHASE_STATUS.md`, `PROJECT_STRUCTURE.md`, `API_CONTRACTS.md`, `GITHUB_UPDATE_PUSH.md`, `DEPENDENCY_VERSIONS.md`, `docs/SUPABASE_MIGRATIONS.md`; finish `docs/M27_OWNER_CHECKLIST.md` (every tick box EMPTY): Firebase, RELEASE C install, auto-download across two releases, two exes one mailbox, away digest, import, permission, phone view, notification, PWA has none; confirm classic / desktop untouched; bump version.
+**Out of scope:** new features.
+**Version:** bump [A]. **How to verify:** typecheck once + the named tests green or each failure listed with its cause (compare with the previous zip). NO FULL SUITE; nothing real is written as "verified".
+
+## Phase 328 — Fix pack from the owner's report (only if needed) [E]
+**Goal:** Fix what the owner found testing M27.
+**Depends on:** 327 and the owner's filled `docs/M27_OWNER_CHECKLIST.md`. Skip if there is no report.
+**In scope:** only what the report lists; if long, do the first items that fit one free session and log the rest. Never loosen the rules of 10s-10v.
+**Version:** no bump by itself. **How to verify:** typecheck once; the named tests of the touched code; NO FULL SUITE.

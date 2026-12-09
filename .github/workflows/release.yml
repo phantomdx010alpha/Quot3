@@ -135,6 +135,20 @@ jobs:
 
       - run: npm ci
 
+      - name: Write google-services.json from the secret (push needs it; the build works without it)
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            umask 077
+            printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json
+            echo "QUOT3_PUSH=1" >> "$GITHUB_ENV"
+            echo "google-services.json written (push is built in)"
+          else
+            echo "Secret GOOGLE_SERVICES_JSON is not set: this APK is built WITHOUT push (see docs/M27_OWNER_CHECKLIST.md part A)"
+          fi
+
       - name: Build the web bundle for the app
         run: npm run build:app
 
@@ -179,7 +193,7 @@ jobs:
         shell: bash
         run: |
           (cd dist-app && zip -r -q "../quot3-web-${VERSION}.zip" .)
-          node tools/make-web-manifest.mjs --zip "quot3-web-${VERSION}.zip" --out quot3-web.json --repo "$GITHUB_REPOSITORY"
+          node tools/make-web-manifest.mjs --zip "quot3-web-${VERSION}.zip" --out quot3-web.json --repo "$GITHUB_REPOSITORY" --apk "Quot3-${VERSION}.apk"
 
       - name: Upload the APK and the web zip
         shell: bash
@@ -192,6 +206,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" quot3-web.json --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Delete the Firebase file
+        if: always()
+        shell: bash
+        run: rm -f android/app/google-services.json
 
       - name: Delete the keystore file
         if: always()

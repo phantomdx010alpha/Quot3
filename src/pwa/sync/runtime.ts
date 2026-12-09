@@ -5,6 +5,11 @@ import { MASTER_ANON, MASTER_URL } from '../../shared/master/config'
 import { createProfileRefresher, storeMasterProfile } from './companyProfile'
 import { createPaymentsSync, type PaymentsSync } from './payments'
 import { dropPayments } from '../data/paymentsRepo'
+import { deleteAllFintray } from '../data/fintrayRepo'
+import { createFintrayPush, type FintrayPushController } from '../native/fintrayPush'
+import { isNativeApp } from '../native/platform'
+import { loadNotifications } from '../native/notifications'
+import { loadPush, pushBuilt } from '../native/push'
 import { createPhoneMasterClient, redeemCode, type PhoneMasterClient, type RedeemResult } from './master'
 import { clearSeatRemoved, createPhoneRecredential } from './recredential'
 import { runRestore, type RestoreExtra, type RestoreOutcome, type RestoreProgress } from './restore'
@@ -17,7 +22,7 @@ import type { PhoneBranchInfo, PhoneBranchScope, PhoneManifestRow, PhonePullResu
 import type { RecordKind } from '../../shared/sync/codecV2'
 import { readCachedPerms, readRightsAsk, writeCachedPerms, writeRightsAsk } from '../data/priceRights'
 import {
-  publishSeatRights, readCachedSeatRights, readRightsStatus, resolveSeatRights, seatRightsAskDue, writeCachedSeatRights, writeRightsStatus, type SeatRightsSnapshot
+  getSeatRightsSnapshot, publishSeatRights, setFintrayCleaner, readCachedSeatRights, readRightsStatus, resolveSeatRights, seatRightsAskDue, writeCachedSeatRights, writeRightsStatus, type SeatRightsSnapshot
 } from '../data/seatRights'
 import { AUTO_REFRESH_MS, REFUSED_REFRESH_MS, autoRefreshDue } from '../../shared/pricelist/perms'
 
@@ -71,6 +76,21 @@ export function createLazyPort(factory?: PhoneSupabaseFactory, makeTransport?: (
       return p.seatRightsGet(a)
     },
     pull: async (a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult> => need().pull(a),
+    fintrayPull: async (a: PhoneBranchScope & { afterSeq: number; limit?: number }): Promise<PhonePullResult> => {
+      const p = need()
+      if (typeof p.fintrayPull !== 'function') throw new PhoneSyncError('not_installed', 'This connection cannot read FinTray.')
+      return p.fintrayPull(a)
+    },
+    pushTokenSet: async (a) => {
+      const p = need()
+      if (typeof p.pushTokenSet !== 'function') throw new PhoneSyncError('not_installed', 'This connection cannot register for notifications.')
+      return p.pushTokenSet(a)
+    },
+    pushTokenDelete: async (a) => {
+      const p = need()
+      if (typeof p.pushTokenDelete !== 'function') throw new PhoneSyncError('not_installed', 'This connection cannot remove a notification token.')
+      return p.pushTokenDelete(a)
+    },
     subscribeDoorbell(a, onRing, onLive) {
       if (!inner) { onLive?.(false); return () => undefined }
       return inner.subscribeDoorbell(a, onRing, onLive)
@@ -106,6 +126,8 @@ export interface PhoneSyncRuntime {
   restore(onProgress?: (p: RestoreProgress) => void): Promise<RestoreOutcome>
   /** Phase 294 (M25-15): the daily self-check against the server ("Check now" = `selfCheck.run()`). Never throws; one at a time. */
   readonly selfCheck: SelfChecker
+  /** Phase 326: FinTray notifications (Android app only). */
+  readonly fintrayPush: FintrayPushController
 }
 
 export interface PhoneSyncRuntimeOptions {
@@ -135,6 +157,23 @@ export function createPhoneSyncRuntime(o: PhoneSyncRuntimeOptions): PhoneSyncRun
   let selfChecker: SelfChecker | null = null
   const recredential = createPhoneRecredential({ db, vault, port, master })
   const connection = createPhoneConnect(db, vault, port, recredential)
+  // Phase 326 (M27-13): FinTray notifications (Android app only; everything is a no-op in the PWA). The token is uploaded only with `seeFintray`.
+  const fintrayPush = createFintrayPush({
+    db, native: isNativeApp, pushBuilt, loadPush, loadNotifications,
+    allowed: () => getSeatRightsSnapshot().flags.seeFintray === true,
+    tokenSet: async (token) => {
+      const c = await connection.connect()
+      if (typeof c.port.pushTokenSet !== 'function') throw new PhoneSyncError('not_installed')
+      await c.port.pushTokenSet({ license: c.creds.license, token, deviceLabel: 'Phone', appVer: o.appVer })
+    },
+    tokenDelete: async (token) => {
+      const c = await connection.connect()
+      if (typeof c.port.pushTokenDelete !== 'function') throw new PhoneSyncError('not_installed')
+      await c.port.pushTokenDelete({ license: c.creds.license, token })
+    }
+  })
+  // Phase 325 (M27-7) + Phase 326: the right turned OFF in a server-confirmed answer -> remove this phone's push token on the server, then delete the local FinTray rows and reset the cursor.
+  setFintrayCleaner(async () => { await fintrayPush.removeToken(); await deleteAllFintray(db) })
   // Phase 255: ask the server for this seat's Price List rights. The answer is cached; a failure keeps the last flags AND is recorded (plain words) so the sync status can show it.
   const nowIso = (): string => new Date().toISOString()
   async function refreshRights(): Promise<void> {
@@ -159,6 +198,7 @@ export function createPhoneSyncRuntime(o: PhoneSyncRuntimeOptions): PhoneSyncRun
     } catch { /* best effort */ }
   }
   // Phase 288 (M25): this phone's own rights. Cached answer + last ask -> one snapshot, published to the screens. A failure keeps the last answer.
+  let hadFintray = false
   let rightsNow: SeatRightsSnapshot = resolveSeatRights({ linked: false, cached: null, status: { serverKnows: 'unknown', at: '', error: '' } })
   async function recomputeSeatRights(): Promise<void> {
     const linked = (await getBranchLink(db)).linked
@@ -166,6 +206,10 @@ export function createPhoneSyncRuntime(o: PhoneSyncRuntimeOptions): PhoneSyncRun
     const hint = cached === null ? (await readCachedPerms(db))?.seatNo ?? null : null
     rightsNow = resolveSeatRights({ linked, cached, status: await readRightsStatus(db), seatHint: hint })
     publishSeatRights(rightsNow)
+    // Phase 326: the right just turned ON -> register for push now (forced); every other case is the throttled start / refresh.
+    const seesFintray = rightsNow.flags.seeFintray === true
+    if (seesFintray && !hadFintray) void fintrayPush.syncToken(true)
+    hadFintray = seesFintray
     // Phase 290 (M25-5): without `seePayments` the phone does not keep the Payments list.
     if (!rightsNow.flags.seePayments && db.canWrite()) await dropPayments(db).catch(() => undefined)
   }
@@ -191,6 +235,7 @@ export function createPhoneSyncRuntime(o: PhoneSyncRuntimeOptions): PhoneSyncRun
   }
   const engine = createPhoneSyncEngine({
     db, connect: connection.connect, appVer: o.appVer,
+    onFintrayPulled: (ids, first) => fintrayPush.onPulled(ids, first),
     onPushRun: (r) => { void autoRefreshRights((r.refused ?? 0) > 0); void refreshSeatRights({ afterRefused: (r.refused ?? 0) > 0 }); void profileRefresher.refresh(); void paymentsSync.refresh() },
     onRing: () => { void autoRefreshRights(true); void refreshSeatRights({ afterRefused: true }) }, // Phase 256: a ring may be a rights change (10 s throttle)
     storage: async () => {
@@ -218,7 +263,7 @@ export function createPhoneSyncRuntime(o: PhoneSyncRuntimeOptions): PhoneSyncRun
   persistSessionChanges(port, vault)
 
   return {
-    engine, port, vault,
+    engine, port, vault, fintrayPush,
     async init() {
       try {
         const saved = await vault.load()

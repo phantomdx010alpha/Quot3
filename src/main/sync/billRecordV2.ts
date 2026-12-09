@@ -1,3 +1,4 @@
+import { parseFintrayOutboxId } from '../../shared/fintray/syncRecords'
 import type { OutboxRepo } from '../db/outboxRepo'
 import type { CompareSource } from './compareService'
 import { ITEM_RULE_REVISION } from '../../shared/sync/itemRule'
@@ -24,6 +25,17 @@ export interface LocalRecordSource {
   parties?: Pick<PartyRepo, 'getAny' | 'getMerge'>
   /** Phase 241: the Price List (tiers, categories, tabs, rows; any state, by record id). */
   priceList?: Pick<PriceListRepo, 'getSyncRecord'>
+  /** Phase 323: FinTray (its own database). */
+  fintray?: Pick<FintrayPushSource, 'encode'>
+}
+
+/** What the push worker needs from FinTray. Ids carry a prefix (`parseFintrayOutboxId`). */
+export interface FintrayPushSource {
+  encode(outboxId: string, o: EncodeLocalOptions): EncodedRecord | null
+  /** The server now holds this computer's record. */
+  sent(recId: string, serverSeq: number): void
+  /** The server refused it: this seat may not share FinTray. */
+  refused(kind: string, recId: string): void
 }
 
 /** An unreadable time becomes the epoch, so it can only LOSE a conflict (`resolveConflict`), never crash a push. */
@@ -36,6 +48,7 @@ export interface EncodeLocalOptions { offsetMs: number | null; appVer: string }
  * Ids of bills and item rules never collide (different uuid sources), so the id says which it is.
  */
 export function encodeLocalRecord(src: LocalRecordSource, id: string, o: EncodeLocalOptions): EncodedRecord | null {
+  if (parseFintrayOutboxId(id)) return src.fintray?.encode(id, o) ?? null
   const rec = src.bills.getRecord(id) as BillRecord | undefined
   if (rec) {
     const { syncState: _local, ...bill } = rec

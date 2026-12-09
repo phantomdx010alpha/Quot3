@@ -1,3 +1,4 @@
+import { isFintrayKind } from '../../shared/fintray/syncRecords'
 import { RECORD_KINDS, type RecordKind } from '../../shared/sync/codecV2'
 import { isPriceKind } from '../../shared/sync/priceListRecords'
 import { planSync, planCounts, type LocalEntry, type PlanCounts, type RemoteEntry, type SyncPlan } from '../../shared/sync/diff'
@@ -33,7 +34,7 @@ import { PHONE_MANIFEST_PAGE, type PhoneManifestRow, type PhoneSharedPort } from
  *    time, not the download itself [A]. "Load older bills" (`requestOlderBills`) lifts the floor and pulls again.
  * Phone customers: kinds `party_merge` and `party` come first, so a bill never lands before its customer. `item_rule` records are not part of the phone.
  */
-export const PHONE_RECORD_KINDS: readonly RecordKind[] = RECORD_KINDS.filter((k) => k !== 'item_rule') // Phase 244: the four Price List kinds are part of the phone compare
+export const PHONE_RECORD_KINDS: readonly RecordKind[] = RECORD_KINDS.filter((k) => k !== 'item_rule' && !isFintrayKind(k)) // Phase 244: the four Price List kinds are part of the phone compare
 
 /** [A] unconfirmed estimates of what one record costs on the phone (rows, JSON, revision snapshot). Not measured on a real phone. */
 export const EST_BILL_BYTES = 8 * 1024

@@ -19,9 +19,13 @@ export interface UpdateStatus {
   newVersion: string | null
   /** Only set when `state` is `need-native`; always https (the manifest parser refuses anything else). */
   apkUrl: string | null
+  /** Phase 316: the automatic APK download's words ("Quot3 0.1.70 is ready - tap to install"); null = nothing to say. */
+  apkLine: string | null
+  /** Phase 316: a checked app file is ready, so the Install button shows. */
+  apkReady: boolean
 }
 
-export const EMPTY_UPDATE_STATUS: UpdateStatus = { state: 'idle', checkedAt: null, webVersion: null, appFileVersion: null, nativeLevel: null, newVersion: null, apkUrl: null }
+export const EMPTY_UPDATE_STATUS: UpdateStatus = { state: 'idle', checkedAt: null, webVersion: null, appFileVersion: null, nativeLevel: null, newVersion: null, apkUrl: null, apkLine: null, apkReady: false }
 
 /** The exact words (kept in one place so the tests pin them). */
 export const UPDATE_WORDS = {
@@ -34,7 +38,10 @@ export const UPDATE_WORDS = {
   schema: 'Not updated: this phone holds newer data than that version can read',
   failed: 'Could not update: the download did not pass its check',
   openApk: 'Download the new app file',
-  checkButton: 'Check for updates'
+  checkButton: 'Check for updates',
+  installButton: 'Install the update',
+  autoSwitch: 'Download updates automatically',
+  mobileDataSwitch: 'Also use mobile data'
 } as const
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -58,6 +65,8 @@ export function updateStatusLine(s: UpdateStatus): string {
   const parts = [s.webVersion !== null ? `web bundle ${s.webVersion}` : null, s.appFileVersion !== null ? `app file ${s.appFileVersion}` : null].filter((p): p is string => p !== null)
   const base = parts.length > 0 ? `${head} (${parts.join(', ')})` : head
   const at = clockWords(s.checkedAt)
+  // Phase 316: while the app file is downloading, ready, or needs a word from the person, those words replace the tail (never "installed automatically": the person always taps Install).
+  if (s.apkLine && s.state !== 'checking') return `${base} - ${s.apkLine}`
   switch (s.state) {
     case 'idle': return `${base} - ${UPDATE_WORDS.notChecked}`
     case 'checking': return `${base} - ${UPDATE_WORDS.checking}`
@@ -91,6 +100,10 @@ export interface UpdateActions {
   check: () => void
   /** Opens the manifest's `apkUrl` in the system browser. */
   openApk: (url: string) => void
+  /** Phase 316: the Install button (Android's own installer opens; the person taps Install there). Absent when the downloader is not running. */
+  installApk?: () => void
+  getApkPrefs?: () => { autoDownload: boolean; useMobileData: boolean }
+  setApkPrefs?: (p: Partial<{ autoDownload: boolean; useMobileData: boolean }>) => void
 }
 
 let current: UpdateStatus = EMPTY_UPDATE_STATUS

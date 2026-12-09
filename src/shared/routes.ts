@@ -11,6 +11,13 @@ export const ROUTES = {
   /** Phase 202 (M19): the Games page (shown only while the setting `games.enabled` is on). */
   games: '/games',
   settings: '/settings',
+  /** Phase 321 (M27): FinTray inside Quot3 (own shell). `/fintray` = Today, `/fintray/history` = History. */
+  fintray: '/fintray',
+  fintrayHistory: '/fintray/history',
+  /** Phase 322 (M27): Insights, Settings and Import / Export inside the FinTray shell. */
+  fintrayInsights: '/fintray/insights',
+  fintraySettings: '/fintray/settings',
+  fintrayImport: '/fintray/import',
   designPreview: '/dev/design-preview',
   devGrid: '/dev/grid',
   devPerf: '/dev/perf',
@@ -50,7 +57,7 @@ export function canGoBack(s: NavState): boolean {
 export const PREVIOUS_PAGE_RULE_DEFAULT = false
 
 /** Pages that can sit underneath as "the previous page" (Esc returns there). Create and the /dev pages never do. */
-const PREVIOUS_PAGES: readonly string[] = [ROUTES.history, ROUTES.customers, ROUTES.items, ROUTES.pricelist, ROUTES.games, ROUTES.settings]
+const PREVIOUS_PAGES: readonly string[] = [ROUTES.history, ROUTES.customers, ROUTES.items, ROUTES.pricelist, ROUTES.games, ROUTES.settings, ROUTES.fintray, ROUTES.fintrayHistory, ROUTES.fintrayInsights, ROUTES.fintraySettings, ROUTES.fintrayImport]
 
 export interface NavPushOptions {
   /** The page is a drill-down opened from the current History / Customers / Items page (a bill): Esc returns there. */

@@ -106,7 +106,7 @@ describe('phone database step 2 (Phase 244)', () => {
     expect(await getMetaValue(db, 'branch_id')).toBe('keep-me')
     db.close()
     const idb = await new Promise<IDBDatabase>((res, rej) => { const r = factory.open(DB_NAME); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) }) // raw look at the schema (Phase 304)
-    expect(idb.version).toBe(2)
+    expect(idb.version).toBe(3) // Phase 325: DB_VERSION is now 3 (step 3 adds the FinTray stores)
     expect([...idb.objectStoreNames]).toEqual(expect.arrayContaining(Object.keys(STORE_DEFS_V2)))
     expect([...idb.transaction('price_rows').objectStore('price_rows').indexNames]).toEqual(['tab_idx'])
     expect([...idb.transaction('price_tabs').objectStore('price_tabs').indexNames]).toEqual(['category_id_idx'])
