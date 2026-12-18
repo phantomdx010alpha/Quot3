@@ -3,6 +3,10 @@
 import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from 'tailwindcss'
+import autoprefixer from 'autoprefixer'
+// @ts-expect-error plain JS config of the modern edition, read only (never edited)
+import rootTailwind from '../tailwind.config.js'
 import { PROD_CSP } from '../src/main/security'
 import { legacySwap } from './shims/legacySwap'
 import { legacyEntry } from './shims/legacyEntry'
@@ -43,7 +47,21 @@ export default defineConfig({
   renderer: {
     root: resolve(repo, 'src/renderer'),
     plugins: [swap, react(), injectProdCsp],
+    // Tailwind resolves its `content` globs from the folder the build runs in (legacy/), where src/renderer does not exist: it would find no
+    // class names and emit no utilities. So the legacy build gets its own inline PostCSS setup with ABSOLUTE globs into the shared src/.
+    css: {
+      postcss: {
+        plugins: [
+          tailwindcss({
+            ...rootTailwind,
+            content: [resolve(repo, 'src/renderer/index.html'), resolve(repo, 'src/renderer/**/*.{ts,tsx}')].map((p) => p.replace(/\\/g, '/'))
+          }),
+          autoprefixer()
+        ]
+      }
+    },
     resolve: { alias: { ...alias, '@renderer': resolve(repo, 'src/renderer') } },
-    build: { outDir: resolve(__dirname, 'out/renderer'), target: 'chrome108' }
+    // electron-vite looks for index.html under <cwd>/src/renderer (= legacy/src/renderer, which does not exist), so name the shared file.
+    build: { outDir: resolve(__dirname, 'out/renderer'), target: 'chrome108', rollupOptions: { input: resolve(repo, 'src/renderer/index.html') } }
   }
 })

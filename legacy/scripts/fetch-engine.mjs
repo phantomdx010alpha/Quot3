@@ -3,10 +3,10 @@
 // refuses it unless its SHA-512 equals the value pinned below, and unpacks it into legacy/node_modules/better-sqlite3/build/Release.
 // Pure helpers are exported for the unit test; the download only runs when this file is started directly.
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const ENGINE_VERSION = '9.6.0'
@@ -52,10 +52,50 @@ export async function fetchEngine(legacyRoot, { fetchImpl = fetch, extract = ext
   return node
 }
 
+/**
+ * Pure-Node .tar.gz reader (no `tar` program: GNU tar on the Windows runner chokes on "C:\\..." and "D:\\..." paths).
+ * Handles plain files, directories, GNU long names (L) and pax headers (x / g); refuses absolute or ".." names.
+ */
+export function untarGz(gz, into) {
+  const buf = gunzipSync(gz)
+  let pos = 0
+  let longName = null
+  let paxPath = null
+  const text = (b) => b.toString('utf8').replace(/\0.*$/s, '')
+  while (pos + 512 <= buf.length) {
+    const head = buf.subarray(pos, pos + 512)
+    if (head.every((x) => x === 0)) break
+    let name = text(head.subarray(0, 100))
+    const prefix = text(head.subarray(345, 500))
+    if (prefix && head.subarray(257, 262).toString('latin1') === 'ustar') name = `${prefix}/${name}`
+    const size = parseInt(text(head.subarray(124, 136)).trim() || '0', 8)
+    const type = String.fromCharCode(head[156] || 48)
+    const body = buf.subarray(pos + 512, pos + 512 + size)
+    pos += 512 + Math.ceil(size / 512) * 512
+    if (type === 'L') { longName = text(body); continue }
+    if (type === 'x') {
+      const m = /\d+ path=([^\n]*)\n/.exec(body.toString('utf8'))
+      if (m) paxPath = m[1]
+      continue
+    }
+    if (type === 'g') continue
+    if (longName) { name = longName; longName = null }
+    if (paxPath) { name = paxPath; paxPath = null }
+    name = name.replace(/\\/g, '/')
+    while (name.startsWith('./')) name = name.slice(2)
+    if (!name || name === '.') continue
+    if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.split('/').includes('..')) throw new Error(`Refusing unsafe path in the engine archive: ${name}`)
+    const target = join(into, ...name.split('/').filter(Boolean))
+    if (type === '5') { mkdirSync(target, { recursive: true }); continue }
+    if (type === '0' || type === '7') {
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, body)
+    }
+  }
+}
+
 function extractTarGz(file, into) {
-  // GNU tar (Git for Windows, first on PATH on the runner) reads "C:\..." as host "C" and fails with "resolve failed".
-  // So run tar INSIDE the archive's folder and pass only the bare file name: works with GNU tar and bsdtar alike.
-  execFileSync('tar', ['-xzf', basename(file), '-C', into], { stdio: 'inherit', cwd: dirname(file) })
+  untarGz(readFileSync(file), into)
 }
 
 const direct = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href
