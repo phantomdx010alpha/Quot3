@@ -640,7 +640,7 @@ export interface Quot3Bridge {
     /** Phase 263 (M24): the desktop master client. No password, device token, enrol token or service_role key ever comes back; `link` takes the service_role key IN once. */
     status(): Promise<Result<MasterStatus>>
     link(input: { enrolToken: string; label: string; serviceRoleKey: string }): Promise<Result<MasterStatus>>
-    redeem(input: { code: string }): Promise<Result<MasterStatus>>
+    redeem(input: { code: string; branchName?: string; poPrefix?: string }): Promise<Result<MasterStatus>>
     adopt(): Promise<Result<MasterAdoptOutcome>>
     refresh(): Promise<Result<MasterRefreshOutcome>>
     heartbeat(): Promise<Result<MasterHeartbeatOutcome>>

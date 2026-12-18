@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { DEACTIVATE_WORD } from '@shared/sync/license'
+import { DEACTIVATE_WORD, checkPrefixForServer, validateBranchName } from '@shared/sync/license'
+import { validateSeatCode } from '@shared/master/seatCode'
 import { EMPTY_SHARED_FORM, NAME_CHECK_DEBOUNCE_MS, nameStateText, validateSharedForm, type SharedForm, type SharedFormField } from '@shared/sync/sharedUi'
 import { Button, Dialog, Input } from '../ui'
 import { SYNC_FOCUS_NAME_EVENT, sharedBridge, useSharedSyncStore } from '../../stores/sharedSyncStore'
@@ -54,6 +55,49 @@ export function LicenseReveal(): React.JSX.Element | null {
       )}
       {msg !== '' && <p role="status" className="q3-set__saved">{msg}</p>}
     </div>
+  )
+}
+
+/**
+ * Version 0.1.84 - "Connect with a seat code" on the exe, the same one-code way the phone does it. Drawn ONLY while this computer is not
+ * signed in to sync (the manual form below stays exactly as it was). The code gives the Supabase address, keys, license and this seat's
+ * login; the person only adds this computer's branch name and PO prefix. Main refuses a computer that is already signed in, before the
+ * master is called, so a connected computer cannot be changed from here.
+ */
+type RedeemBridge = { redeem?: (i: { code: string; branchName: string; poPrefix: string }) => Promise<{ ok: true } | { ok: false; error: { message: string } }> }
+export function SeatCodeConnect(): React.JSX.Element | null {
+  const [code, setCode] = useState('')
+  const [branch, setBranch] = useState('')
+  const [prefix, setPrefix] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const bridge = (window as unknown as { quot3?: { master?: RedeemBridge } }).quot3?.master
+  if (!bridge?.redeem) return null
+  const submit = async (): Promise<void> => {
+    setErr('')
+    const c = validateSeatCode(code)
+    if (!c.ok) { setErr('That seat code does not look right. It is Q3C- followed by 4 groups of 4 letters or digits. Check it and try again.'); return }
+    const b = validateBranchName(branch)
+    if (!b.ok) { setErr(b.message); return }
+    const px = checkPrefixForServer(prefix)
+    if (!px.ok) { setErr('The PO prefix can have letters, digits and - _ / only, up to 8 characters.'); return }
+    setBusy(true)
+    try {
+      const r = await bridge.redeem!({ code: c.code, branchName: b.value, poPrefix: px.value })
+      if (r.ok) { setCode(''); await useSharedSyncStore.getState().load(true) } else setErr(r.error.message)
+    } catch { setErr('Something went wrong. Try again.') }
+    setBusy(false)
+  }
+  return (
+    <form className="q3-set__form" aria-label="Connect with a seat code" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+      <h3>Connect with a seat code</h3>
+      <p className="q3-set__muted">Quicker than the form below: type the seat code from the Company seats list, then a name and PO prefix for this computer. Nothing else is needed.</p>
+      <Input label="Seat code" value={code} autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => { setCode(e.target.value); setErr('') }} hint="Looks like Q3C-ABCD-EFGH-JKLM-NPQR." />
+      <Input label="Branch name" value={branch} autoComplete="off" disabled={busy} onChange={(e) => { setBranch(e.target.value); setErr('') }} hint="How other branches see this computer. Must be different on every branch." />
+      <Input label="PO prefix" value={prefix} autoComplete="off" disabled={busy} onChange={(e) => { setPrefix(e.target.value); setErr('') }} hint="Starts this branch's bill numbers. Must be different on every branch." />
+      {err !== '' && <p role="alert" className="q3-set__error">{err}</p>}
+      <div className="q3-set__row"><Button type="submit" variant="primary" disabled={busy}>{busy ? 'Connecting' : 'Connect'}</Button></div>
+    </form>
   )
 }
 
@@ -159,6 +203,8 @@ export function SharedSyncSection(): React.JSX.Element {
           {status.link.state !== 'ok' && status.link.state !== 'unchecked' && status.link.message !== '' && <p role="alert" className="q3-set__error">{status.link.message}</p>}
         </>
       ) : (
+        <>
+        <SeatCodeConnect />
         <form className="q3-set__form" aria-label="Sign in to sync" onSubmit={(e) => { e.preventDefault(); void submit() }}>
           <Input label="Supabase project URL" value={form.supabaseUrl} autoComplete="off" spellCheck={false} onChange={set('supabaseUrl')} {...nameProps('supabaseUrl', 'Supabase > Project settings > API > Project URL.')} />
           <Input label="Anon (public) key" value={form.anonKey} autoComplete="off" spellCheck={false} onChange={set('anonKey')} {...nameProps('anonKey', 'The public anon key only. Never paste a service_role key.')} />
@@ -179,6 +225,7 @@ export function SharedSyncSection(): React.JSX.Element {
           {error !== '' && <p role="alert" className="q3-set__error">{error}</p>}
           <div className="q3-set__row"><Button type="submit" variant="primary" disabled={locked || !status.secretsAvailable}>{busy ? 'Signing in' : 'Sign in'}</Button></div>
         </form>
+        </>
       )}
       {activated && error !== '' && <p role="alert" className="q3-set__error">{error}</p>}
       {activated && routed?.paused === true && <p role="alert" className="q3-set__error">{routed.message}</p>}

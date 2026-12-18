@@ -194,6 +194,19 @@ describe('masterService', () => {
     const s = setup([okJson({ bundle: bundle() })], {}, false)
     await expect(s.svc.redeem({ code: generateSeatCode(new Uint8Array(15).fill(9)) })).rejects.toMatchObject({ code: 'IO_ERROR' }); expect(s.calls.length).toBe(0)
   })
+  it('0.1.84 redeem: a computer that is already signed in is refused BEFORE the master is called and nothing is stored or applied', async () => {
+    const applied: unknown[] = []
+    const s = setup([okJson({ bundle: bundle() })], { applyBundle: async (b) => { applied.push(b.seat.no) }, redeemBlocked: () => 'This computer is already signed in to sync, so it was left as it is.' }, false)
+    const before = JSON.stringify([...s.kv.map.entries()])
+    await expect(s.svc.redeem({ code: generateSeatCode(new Uint8Array(15).fill(9)), branchName: 'Shop 15', poPrefix: 'S15-' })).rejects.toMatchObject({ code: 'VALIDATION' })
+    expect(s.calls.length).toBe(0); expect(applied).toEqual([]); expect(JSON.stringify([...s.kv.map.entries()])).toBe(before)
+  })
+  it('0.1.84 redeem: the branch name and PO prefix typed on the exe reach applyBundle', async () => {
+    const seen: unknown[] = []
+    const s = setup([okJson({ bundle: bundle() })], { applyBundle: async (_b, o) => { seen.push(o) }, redeemBlocked: () => null }, false)
+    await s.svc.redeem({ code: generateSeatCode(new Uint8Array(15).fill(9)), branchName: 'Shop 15', poPrefix: 'S15-' })
+    expect(seen).toEqual([{ branchName: 'Shop 15', poPrefix: 'S15-' }])
+  })
   it('T22 / T24: adopt is silent: unreachable master changes nothing and throws nothing', async () => {
     const s = setup(['network'])
     const before = JSON.stringify([...s.kv.map.entries()].filter(([k]) => k !== 'master.lastError'))

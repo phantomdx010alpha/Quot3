@@ -84,6 +84,7 @@ import { createSyncManager } from './sync/syncManager'
 import { SHARED_KEYS, createSharedActivation } from './sync/activationV2'
 import { createSharedBranches } from './sync/sharedBranches'
 import { createSharedSyncService, singleFlightCompare } from './sync/sharedSyncService'
+import { AppError } from './ipc/envelope'
 import { createCutoverService } from './sync/cutoverService'
 import { createCompareService } from './sync/compareService'
 import { createLocalCompareSources } from './sync/billRecordV2'
@@ -300,6 +301,8 @@ if (!app.requestSingleInstanceLock()) {
     // Phase 267 (M24): silent re-credential. The activation asks the master ONCE (device token, 60 s gap) when the seat password stops working;
     // the master service is built right after it, so the two are tied together through these late-bound refs.
     const masterRefs: { svc: ReturnType<typeof createMasterService> | null; store: ReturnType<typeof createMasterStore> | null } = { svc: null, store: null }
+    // Version 0.1.84: "connect with a seat code" on the exe. The shared-sync service is built further down, so it is reached through this late-bound ref.
+    const sharedSyncRef: { svc: ReturnType<typeof createSharedSyncService> | null } = { svc: null }
     const sharedActivation = createSharedActivation(
       {
         sync: syncState, branches: createBranchRepo(dbh.sqlite), secrets: createElectronSecretStore(), makeTransport: makeSharedTransport, log,
@@ -318,6 +321,16 @@ if (!app.requestSingleInstanceLock()) {
     const companyProfile = createCompanyProfileService({ settings, app: appSettings, assetsDir: layout.assets, master: () => masterRefs.svc, encodePng: encodeLogoPng, log, writable: dbh.writable })
     appSettings.setDecorator(companyProfile.decorate)
     const masterSvc = createMasterService({
+      // Version 0.1.84: only ever reached on a computer that is NOT signed in (redeemBlocked refuses otherwise, before the master is called).
+      redeemBlocked: () => (sharedActivation.isActivated() || license.isActivated() ? 'This computer is already signed in to sync, so it was left as it is. To connect with a code, sign out of sync here first.' : null),
+      applyBundle: async (b, o) => {
+        if (!sharedSyncRef.svc) throw new AppError('IO_ERROR', 'Sync is not ready yet. Try again in a moment.')
+        if (sharedActivation.isActivated() || license.isActivated()) throw new AppError('VALIDATION', 'This computer is already signed in to sync.')
+        const branchName = (o?.branchName ?? '').trim()
+        const poPrefix = (o?.poPrefix ?? '').trim()
+        if (branchName === '' || poPrefix === '') throw new AppError('VALIDATION', 'Type a branch name and a PO prefix for this computer.')
+        await sharedSyncRef.svc.activate({ supabaseUrl: b.supabaseUrl, anonKey: b.anonKey, licenseKey: b.license, email: b.seat.email, password: b.seat.password, branchName, poPrefix })
+      },
       applyProfile: (p) => companyProfile.applyProfile(p),
       afterLink: () => companyProfile.publishLocal(),
       client: createMasterClient({ url: MASTER_URL, anon: MASTER_ANON, fetchImpl: (u, i) => fetch(u, i), log }),
@@ -498,6 +511,7 @@ if (!app.requestSingleInstanceLock()) {
       branches: createSharedBranches({ activation: sharedActivation, sync: syncState, makeTransport: makeSharedTransport, log }),
       compare: compareV2, engine: sharedEngine, cutoverNeeded: () => cutover.status().needed, log
     })
+    sharedSyncRef.svc = sharedSync
     if (dbh.writable && sharedOn()) {
       // After an app update a set-aside record may be readable now; a compare that was cut short (the app closed) carries on by itself (outside the cutover wizard).
       try { sharedAside.retryAside() } catch (e) { log.warn('Could not retry the set-aside records', { error: e instanceof Error ? e.message : String(e) }) }

@@ -33,7 +33,9 @@ export interface MasterServiceDeps {
   newReqId(): string
   log: { info(msg: string, meta?: unknown): void; warn(msg: string, meta?: unknown): void }
   /** Redeem on a computer that is not signed in yet: writes URL / anon / license / e-mail / password into the activation (Phase 264). */
-  applyBundle?(bundle: Bundle): Promise<void>
+  applyBundle?(bundle: Bundle, opts?: { branchName?: string; poPrefix?: string }): Promise<void>
+  /** Version 0.1.84: a plain-words reason this computer must NOT be linked by code (it already syncs), or null. Checked BEFORE any call to the master, so a connected computer is never touched. */
+  redeemBlocked?(): string | null
   /** A new password for THIS seat (Phase 267). Called only when the master knows it. */
   applyCredentials?(c: RefreshResponse): Promise<void>
   /** A newer company profile (Phase 270). */
@@ -45,7 +47,7 @@ export interface MasterServiceDeps {
 export interface MasterService {
   status(): MasterStatus
   link(input: { enrolToken: string; label: string; serviceRoleKey: string }): Promise<MasterStatus>
-  redeem(input: { code: string }): Promise<MasterStatus>
+  redeem(input: { code: string; branchName?: string; poPrefix?: string }): Promise<MasterStatus>
   adopt(): Promise<MasterAdoptOutcome>
   refreshCredentials(): Promise<MasterRefreshOutcome>
   heartbeat(): Promise<MasterHeartbeatOutcome>
@@ -152,11 +154,13 @@ export function createMasterService(deps: MasterServiceDeps): MasterService {
     async redeem(input) {
       const v = validateSeatCode(input.code)
       if (!v.ok) throw masterAppError('Q3M91') // offline check, no network call (T30)
+      const blocked = deps.redeemBlocked?.() ?? null
+      if (blocked !== null) throw new AppError('VALIDATION', blocked) // already signed in: refuse before the master is called
       needConfigured()
       if (!deps.applyBundle) throw new AppError('IO_ERROR', 'Linking by code is not available on this computer yet.')
       try {
         const bundle = await client.redeem({ code: v.code, platform, deviceLabel: deps.deviceLabel(), appVersion: deps.appVersion })
-        await deps.applyBundle(bundle)
+        await deps.applyBundle(bundle, { ...(input.branchName !== undefined ? { branchName: input.branchName } : {}), ...(input.poPrefix !== undefined ? { poPrefix: input.poPrefix } : {}) })
         store.save({ deviceToken: bundle.deviceToken, companyId: bundle.company.id, companyLabel: bundle.company.label, seatNo: bundle.seat.no, seatLabel: `Seat ${bundle.seat.no}`, profileVersion: null })
         store.setLastError('')
       } catch (e) {

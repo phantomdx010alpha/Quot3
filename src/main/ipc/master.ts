@@ -7,7 +7,7 @@ const empty = z.object({}).strict()
 const seatNo = z.number().int().min(1).max(SEATS_MAX)
 const label = z.string().trim().min(1).max(SEAT_LABEL_MAX)
 const linkIn = z.object({ enrolToken: z.string().trim().min(8).max(200), label: z.string().trim().min(1).max(80), serviceRoleKey: z.string().trim().min(20).max(4000) }).strict()
-const redeemIn = z.object({ code: z.string().max(64) }).strict()
+const redeemIn = z.object({ code: z.string().max(64), branchName: z.string().max(80).optional(), poPrefix: z.string().max(16).optional() }).strict()
 const profileIn = z.object({
   name: z.string().max(PROFILE_TEXT_MAX), phone: z.string().max(PROFILE_TEXT_MAX), address: z.string().max(PROFILE_TEXT_MAX),
   logo: z.string().max(210_000).nullable().optional(), expectVersion: z.number().int().min(0).optional()
