@@ -4,6 +4,7 @@ import { allActions, primaryKeys, type ActionId } from '@shared/shortcuts'
 import { searchActions } from '@shared/commandSearch'
 import { Icon, Kbd } from '../ui'
 import { useGamesStore } from '../../stores/gamesStore'
+import { isActionAvailable } from '@shared/editionGate'
 import { useHistoryStore } from '../../stores/historyStore'
 import { parseTyped } from '../../stores/sentenceSearch'
 import { useRouter } from '../../router/routerStore'
@@ -24,7 +25,7 @@ export function CommandPalette({ open, onClose, onRun }: CommandPaletteProps): R
   const listRef = useRef<HTMLUListElement>(null)
   const gamesOn = useGamesStore((s) => s.enabled)
   // Phase 202: no "Go to Games" entry while Games is switched off.
-  const results = useMemo(() => searchActions(query, allActions().filter((a) => gamesOn || a.id !== 'nav.games')), [query, gamesOn])
+  const results = useMemo(() => searchActions(query, allActions().filter((a) => (gamesOn || a.id !== 'nav.games') && isActionAvailable(a.id))), [query, gamesOn])
   // Phase 229 (M22): a typed sentence ("ruby tomato to Sharma last month") adds a "Search bills" row first; plain command text never does.
   const [sentence, setSentence] = useState<{ text: string; chips: QueryChip[] } | null>(null)
   useEffect(() => {

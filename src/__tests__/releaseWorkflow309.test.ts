@@ -25,7 +25,7 @@ const DESKTOP_UNCHANGED = [
 
 describe('release.yml (Phase 309)', () => {
   it('has the three jobs in order, the same trigger and permissions', () => {
-    expect(jobNames).toEqual(['release-notes', 'desktop', 'android'])
+    expect(jobNames.filter((n) => n !== 'desktop-legacy')).toEqual(['release-notes', 'desktop', 'android']) // Phase 338: the one additive legacy job is pinned in legacy/__tests__/workflowLegacyJob.test.ts
     expect(wf).toContain("on:\n  push:\n    tags:\n      - 'v*'")
     expect(wf).toContain('permissions:\n  contents: write')
     expect(job('release-notes')).toContain('runs-on: ubuntu-latest')

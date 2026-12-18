@@ -7,6 +7,7 @@ import type { ThemeFile } from '@shared/theme/validateTheme'
 import { Badge, Button } from '../ui'
 import { useTheme } from '../../theme/ThemeProvider'
 import { EffectsSection } from './EffectsSection'
+import { FEATURES } from '@shared/edition'
 import { ThemeShareSection } from './ThemeShareSection'
 
 /** Reads the live value of every whitelisted token from the page (what the export turns into a starter file). */
@@ -111,7 +112,7 @@ export function ThemesSection(): React.JSX.Element {
           {warned.map((t) => <div key={t.id}><strong>{t.name}</strong><ul className="q3-theme__warn">{(t.warnings ?? []).map((w) => <li key={w}>{w}</li>)}</ul></div>)}
         </div>
       )}
-      <EffectsSection />
+      {FEATURES.effectThemes && <EffectsSection />}
       <ThemeShareSection />
       {problem !== '' && <p role="alert" className="q3-set__error">{problem}</p>}
       {note !== '' && <p role="status" className="q3-set__saved">{note}</p>}

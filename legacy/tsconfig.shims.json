@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.node.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "paths": { "@shared/*": ["src/shared/*"] },
+    "types": ["node"],
+    "lib": ["ES2023", "DOM"],
+    "jsx": "react-jsx"
+  },
+  "include": ["shims/**/*", "electron.vite.config.ts", "../src/main/fintray/mail/*.d.ts"],
+  "exclude": []
+}

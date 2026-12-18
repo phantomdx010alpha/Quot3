@@ -8,6 +8,7 @@ import { ageLabel, daysAwayLabel, enabledTiles, localIsoDate, tileSpans, TILE_LA
 import { formatHistoryTotal } from '@shared/history/historyList'
 import { Icon } from '../ui'
 import { GamesTile } from './GamesTile'
+import { FEATURES } from '@shared/edition'
 import { useGamesStore } from '../../stores/gamesStore'
 import { loadGames, loadGamesEnabled } from '../../stores/gamesActions'
 
@@ -174,8 +175,8 @@ export function TodayTiles(): React.JSX.Element | null {
   const gamesOn = useGamesStore((s) => s.enabled)
   // Phase 205: only games that are shown count (English ones unless `games.showChinese` is on); a number, so no fresh array from the selector.
   const gameCount = useGamesStore((s) => (s.showChinese ? s.games.length : s.games.filter((g) => g.lang === 'en').length))
-  useEffect(() => { void loadGamesEnabled(); void loadGames() }, [])
-  const keys = useMemo(() => (flags ? enabledTiles(flags).filter((k) => k !== 'games' || (gamesOn && gameCount > 0)) : []), [flags, gamesOn, gameCount])
+  useEffect(() => { if (FEATURES.games) { void loadGamesEnabled(); void loadGames() } }, []) // Phase 332: the games store never starts in an edition without games
+  const keys = useMemo(() => (flags ? enabledTiles(flags).filter((k) => k !== 'games' || (FEATURES.games && gamesOn && gameCount > 0)) : []), [flags, gamesOn, gameCount])
   const spans = tileSpans(keys.length, width)
   if (flags === null || keys.length === 0) return null
   return (

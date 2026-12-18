@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { APP_NAME, APP_TAGLINE, PUBLISHER_EMAIL, PUBLISHER_NAME, copyrightLine, formatVersion } from '@shared/appInfo'
 import type { Quot3Bridge } from '@shared/ipc'
+import { aboutEditionLine } from '@shared/legacyUpdate'
 import { Button } from '../ui'
 import iconUrl from '../../../../resources/icons/icon-256.png?url'
 
@@ -29,6 +30,7 @@ export function AboutSection(): React.JSX.Element {
         <h2 className="q3-about__name">{APP_NAME}</h2>
         <p className="q3-about__version" data-testid="about-version">{formatVersion(version)}</p>
         <p className="q3-set__muted">{APP_TAGLINE}</p>
+        {aboutEditionLine() !== '' && <p className="q3-set__muted" data-testid="about-edition">{aboutEditionLine()}</p>}
         <p className="q3-set__muted" data-testid="about-publisher">Publisher: {PUBLISHER_NAME}</p>
         <p className="q3-set__muted" data-testid="about-email">{PUBLISHER_EMAIL}</p>
         <div className="q3-set__row">

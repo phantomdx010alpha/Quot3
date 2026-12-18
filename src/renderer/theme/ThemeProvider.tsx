@@ -6,6 +6,7 @@ import type { ThemeLoadError } from '@shared/ipc'
 import { themeInlineTokens } from '@shared/theme/applyV2'
 import { initEffects, setThemeEffects } from './effects'
 import { initScenes, setThemeBackground } from './scenes/sceneState'
+import { isThemeAvailable } from '@shared/editionGate'
 import { reapplyUiPrefs, useUiPrefsStore } from '../stores/uiPrefsStore'
 
 export interface ThemeContextValue {
@@ -17,6 +18,10 @@ export interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
+
+/** Phase 332: themes the edition cannot show (effects / 3D) are left out of the list; a saved choice that points to one falls back to the default, silently. */
+const usable = (list: ThemeFile[]): ThemeFile[] => list.filter((t) => isThemeAvailable(t))
+const pickId = (list: ThemeFile[], id: string): string => (list.some((t) => t.id === id) ? id : DEFAULT_THEME_ID)
 
 /** Tokens we have set inline, so a theme switch can remove them cleanly. */
 let appliedTokens: string[] = []
@@ -87,11 +92,12 @@ export function ThemeProvider({ children }: { children: ReactNode }): React.JSX.
     void (async () => {
       const [list, active] = await Promise.all([window.quot3.themes.list(), window.quot3.themes.getActive()])
       if (!live || !list.ok) return
-      const id = active.ok ? active.data.id : DEFAULT_THEME_ID
-      setThemes(list.data.themes)
+      const shown = usable(list.data.themes)
+      const id = pickId(shown, active.ok ? active.data.id : DEFAULT_THEME_ID)
+      setThemes(shown)
       setErrors(list.data.errors)
       setActiveId(id)
-      apply(list.data.themes, id)
+      apply(shown, id)
       void useUiPrefsStore.getState().load()
     })()
     return () => {
@@ -112,13 +118,14 @@ export function ThemeProvider({ children }: { children: ReactNode }): React.JSX.
   const reload = useCallback(async () => {
     const res = await window.quot3.themes.reload()
     if (!res.ok) return
-    setThemes(res.data.themes)
+    const shown = usable(res.data.themes)
+    setThemes(shown)
     setErrors(res.data.errors)
     // The active custom theme may have been edited or removed: re-resolve it.
     const active = await window.quot3.themes.getActive()
-    const id = active.ok ? active.data.id : DEFAULT_THEME_ID
+    const id = pickId(shown, active.ok ? active.data.id : DEFAULT_THEME_ID)
     setActiveId(id)
-    apply(res.data.themes, id)
+    apply(shown, id)
   }, [apply])
 
   // Phase 171: a shared theme arrived (or was removed) on this PC: re-read the list.

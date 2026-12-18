@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { ignoreEscRepeat } from '@shared/dirtyGuard'
+import { isActionAvailable } from '@shared/editionGate'
 import { matchShortcut, type ActionId, type ShortcutScope } from '@shared/shortcuts'
 
 export type ActionHandlers = Partial<Record<ActionId, () => void>>
@@ -23,7 +24,7 @@ export function useHotkeys(scopes: readonly ShortcutScope[], handlers: ActionHan
       const def = matchShortcut(e, active)
       if (!def) return
       const run = handlersRef.current[def.action]
-      if (!run) return
+      if (!run || !isActionAvailable(def.action)) return // Phase 332: a dropped feature's key does nothing
       e.preventDefault()
       run()
     }

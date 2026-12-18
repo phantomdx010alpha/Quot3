@@ -1,0 +1,82 @@
+# Phase 337 (Milestone 28) - Quot3 for Windows 7 (legacy edition): per-user NSIS installer for Electron 22.
+# Run from legacy/ (CI, Phase 338):  npx electron-builder --win nsis --x64 --publish never      NOT built locally.
+# The modern ../electron-builder.yml is READ ONLY and is never edited (M28 safety rule). Identity values: API_CONTRACTS.md M28-F5 / M28-F6.
+# Paths below are relative to legacy/ (the project dir); shared resources are reached through "..".
+appId: app.quot3.desktop.legacy
+# [A] productName "Quot3 Legacy" so electron-builder's per-user install folder is %LOCALAPPDATA%\Programs\Quot3 Legacy (M28-F5).
+# The names people SEE (shortcut, Add/Remove Programs, window, About) stay "Quot3 (Windows 7)" (shortcutName / uninstallDisplayName below, APP_NAME in the shim).
+productName: Quot3 Legacy
+copyright: Copyright (c) Quot3
+executableName: Quot3Legacy
+
+# The Electron the app runs on: the LAST line that supports Windows 7 / 8 / 8.1 (Node 16, Chromium 108). Same exact pin as legacy/package.json.
+electronVersion: 22.3.27
+
+directories:
+  output: release
+  buildResources: build
+
+# Only the compiled app goes into app.asar (production node_modules are added automatically). legacy/out is made by `electron-vite build`.
+files:
+  - out/**
+  - package.json
+  - "!**/*.map"
+  # better-sqlite3 9.6.0: the Electron 22 binary is fetched into build/Release by scripts/fetch-engine.mjs; drop the C sources.
+  - "!node_modules/better-sqlite3/deps/**"
+  - "!node_modules/better-sqlite3/src/**"
+
+# The engine binary is fetched by scripts/fetch-engine.mjs (pinned SHA-512), never rebuilt from source here.
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+# Native module and the print viewer must live outside the asar to load / run.
+asarUnpack:
+  - "node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+  - "node_modules/pdf-to-printer/dist/SumatraPDF-3.4.6-32.exe"
+
+# Read by file path at run time (src/main/runtimePaths.ts). NO games, NO ai-models, NO FinTray assets in this edition.
+extraResources:
+  - from: ../src/main/db/migrations
+    to: migrations
+  - from: ../resources/fonts
+    to: fonts
+  - from: ../resources/icons
+    to: icons
+    filter:
+      - icon.ico
+      - icon-256.png
+
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: ../resources/icons/icon.ico
+  # No certificate is bought yet (design D13): unsigned, like the modern edition. A certificate file is read from CSC_LINK + CSC_KEY_PASSWORD only.
+  signtoolOptions:
+    signingHashAlgorithms: [sha256]
+    rfc3161TimeStampServer: http://timestamp.digicert.com
+
+nsis:
+  oneClick: false
+  perMachine: false                     # per-user: no administrator prompt, installs to %LOCALAPPDATA%\Programs\Quot3 Legacy
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Quot3 (Windows 7)
+  runAfterFinish: true
+  installerIcon: ../resources/icons/icon.ico
+  uninstallerIcon: ../resources/icons/icon.ico
+  installerHeaderIcon: ../resources/icons/icon.ico
+  uninstallDisplayName: Quot3 (Windows 7)
+  deleteAppDataOnUninstall: false       # the bill database is never removed silently; build/installer.nsh asks instead
+  include: build/installer.nsh
+  artifactName: Quot3-Legacy-Setup-${version}.${ext}
+
+# Publish target: the SAME GitHub repo and release as the modern edition, but its own feed file legacy.yml (channel legacy, M28-F6).
+# `--publish never` in CI: the desktop-legacy job uploads the files itself. owner / repo come from package.json `repository`.
+publish:
+  provider: github
+  releaseType: release
+  channel: legacy

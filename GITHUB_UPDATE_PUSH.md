@@ -503,3 +503,31 @@ git push origin v0.1.78
 Check: Actions > **Release**: `release-notes`, `desktop`, `android` green. Releases > `v0.1.78` lists six files: `Quot3-Setup-0.1.78.exe`, its `.blockmap`, `latest.yml`, `Quot3-0.1.78.apk`, `quot3-web-0.1.78.zip`, `quot3-web.json`. Install the exe on each PC, the APK on the phone, then work through Parts B-F of `docs/M27_OWNER_CHECKLIST.md` and tell Claude what failed (Phase 328).
 
 If you would rather not release yet, push WITHOUT the tag: nothing changes for anyone.
+
+
+## 15. Milestone 28 (Phases 329-341; planned 2026-12-18, docs only): the Windows 7 edition in the same release
+
+Design: `docs/MILESTONE28_DESIGN.md`. Owner steps: `docs/M28_OWNER_CHECKLIST.md`. **Nothing here changes how the current exe is released or updated.** Phases up to 337 only needed the plain steps (extract the changed-files zip, `git add .`, `git commit`, `git push origin main`, NO tag). **Since Phase 338 the workflow has the extra job `desktop-legacy`, so the NEXT TAG you push (any version) will also build and attach the three legacy files.**
+
+What changes at the release (Phase 338 built the job; Phase 340 re-checks these steps):
+- One tag still makes ONE GitHub Release. It will carry the modern files exactly as today (`Quot3-Setup-X.Y.Z.exe`, its blockmap, `latest.yml`, the APK, the web zip, `quot3-web.json`) PLUS three legacy files: `Quot3-Legacy-Setup-X.Y.Z.exe`, its blockmap and `legacy.yml`.
+- Windows 10/11 PCs keep updating from `latest.yml`. Windows 7 PCs update from `legacy.yml`. Neither reads the other's file.
+- The legacy installer is built by GitHub in its own job. If that job fails, the modern release is still complete (the legacy job is independent); Check: Actions > **Release** > `desktop-legacy`.
+- Do NOT build either installer on your PC. Do NOT install the legacy exe on a Windows 10/11 PC you use daily; test it on the Windows 7 PC or a Windows 7 virtual machine.
+- Version numbers: both editions use the same number per tag. The job reads the version from the ROOT `package.json` (it must equal the tag, as for the modern exe) and gives it to the legacy package on the build machine, so nobody edits `legacy/package.json` for a release. The Phase 340 gate sets the number, [A] 0.1.79; the steps below use 0.1.79, replace it with the version Claude gives you.
+
+**Owner steps for a release that includes the Windows 7 edition (version 0.1.79 [A]):**
+1. Extract the **changed-files zip** over the repo folder `C:\Users\Ankush\Desktop\vvvv\release\quot3`, "Replace the files".
+2. In the VS Code terminal:
+```powershell
+git add .
+git commit -m "Short description, version 0.1.79"
+git push origin main
+git tag v0.1.79
+git push origin v0.1.79
+```
+3. On GitHub: **Actions > Release**. Four jobs run: `release-notes`, `desktop`, `android` (as always) and `desktop-legacy` (new, takes longer, needs no secret of yours: it uses GitHub's own token and the same GitHub Release).
+4. When `desktop-legacy` is green, the release page shows three extra files: `Quot3-Legacy-Setup-0.1.79.exe`, `Quot3-Legacy-Setup-0.1.79.exe.blockmap` and `legacy.yml`. If `desktop-legacy` is RED or yellow, the Windows 10/11 release is still complete; send Claude the red step's text. Re-run only that job (**Re-run jobs > desktop-legacy**) once it is fixed, or ship the next higher version.
+5. Then follow `docs/M28_OWNER_CHECKLIST.md` Parts B-G on the Windows 7 PC (never the legacy exe on your daily Windows 10/11 PC).
+
+**Phase 340 (gate, 2026-12-18):** the version is set to **0.1.79 [A]** in the root `package.json` and `package-lock.json` (Claude did not tag). The steps above are final for that number. A release carries SIX modern files (`Quot3-Setup-0.1.79.exe`, its `.blockmap`, `latest.yml`, `Quot3-0.1.79.apk`, `quot3-web-0.1.79.zip`, `quot3-web.json`) PLUS three legacy files (`Quot3-Legacy-Setup-0.1.79.exe`, its `.blockmap`, `legacy.yml`). Nothing was run on GitHub from the sandbox; if `desktop-legacy` is red, the modern release is still complete. If you would rather not release yet, push WITHOUT the tag: nothing changes for anyone.

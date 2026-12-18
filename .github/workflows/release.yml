@@ -216,3 +216,82 @@ jobs:
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/quot3.jks"
+
+  desktop-legacy:
+    # Phase 338 (M28): the Windows 7 edition (legacy/). ADDITIVE: no job above is edited and no job lists this one in `needs`. It only needs the release to
+    # exist (same as `desktop` and `android`), so a red run here never blocks or changes the modern release (`continue-on-error`). It builds in legacy/ with its
+    # OWN lockfile on Node 22 (build tools only; the app runs on Electron 22), then adds three files to the SAME release: Quot3-Legacy-Setup-<v>.exe, its
+    # blockmap and legacy.yml. legacy.yml goes up LAST, because a Windows 7 PC only sees an update once that file exists. Nothing is signed (no certificate yet).
+    needs: release-notes
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+        working-directory: legacy
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: legacy/package-lock.json
+
+      - name: Check the tag matches package.json version
+        run: |
+          PKG="v$(node -p "require('../package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$PKG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $PKG"
+            exit 1
+          fi
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Install the legacy tools (inside legacy/ only, no install scripts)
+        run: npm ci --ignore-scripts
+
+      # Both editions ship under the same number per tag: the legacy package takes the root version, and the update address comes from this repo.
+      - name: Use the release version and this repo's address
+        run: |
+          npm pkg set version="$VERSION"
+          npm pkg set repository.type=git repository.url="https://github.com/${GITHUB_REPOSITORY}.git"
+
+      # Fetch the database engine built for Electron 22 (checked against a pinned SHA-512; refuses on a mismatch).
+      - name: Fetch the Electron 22 database engine
+        run: node scripts/fetch-engine.mjs
+
+      # The shared src/ folder sits beside legacy/, so its imports look for node_modules at the repo root. A junction (temporary, build machine only)
+      # points that lookup at legacy/node_modules, so every package comes from the legacy lockfile and nothing is installed at the root.
+      - name: Link the legacy packages for the build
+        shell: cmd
+        working-directory: .
+        run: mklink /J node_modules legacy\node_modules
+
+      - name: Build the legacy app
+        run: npx electron-vite build
+
+      # Remove the junction (this deletes only the link, not the packages) so the installer step sees the normal legacy/ layout.
+      - name: Unlink the legacy packages
+        if: always()
+        shell: cmd
+        working-directory: .
+        run: if exist node_modules rmdir node_modules
+
+      - name: Build the Windows 7 installer
+        run: npx electron-builder --win nsis --x64 --publish never --config electron-builder.yml
+
+      - name: Check the three legacy files exist
+        run: |
+          for f in "release/Quot3-Legacy-Setup-${VERSION}.exe" "release/Quot3-Legacy-Setup-${VERSION}.exe.blockmap" "release/legacy.yml"; do
+            if [ ! -f "$f" ]; then echo "Missing $f"; ls release || true; exit 1; fi
+          done
+
+      - name: Upload the installer and its blockmap
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" "release/Quot3-Legacy-Setup-${VERSION}.exe" "release/Quot3-Legacy-Setup-${VERSION}.exe.blockmap" --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Upload legacy.yml LAST
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" release/legacy.yml --clobber --repo "$GITHUB_REPOSITORY"

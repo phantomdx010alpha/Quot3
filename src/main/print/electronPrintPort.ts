@@ -8,6 +8,7 @@ import type { Paper } from '../../shared/types'
 import { buildElectronPrintOptions, contentWidthPx, MEASURE_SCRIPT, parsePrintMarginType, effectivePrintMethod, PDF_OPTIONS, printDebugLine, printPageSize } from '../../shared/print/printFlow'
 import type { PrintPort } from '../services/printService'
 import { printViaPdf } from './pdfPrintRoute'
+import { IS_LEGACY } from '../../shared/edition'
 
 /**
  * Phase 37 - the Electron half of printing: a HIDDEN window loads the very HTML the preview and the measurement use (written
@@ -115,6 +116,8 @@ export function createElectronPrintPort(): PrintPort {
           // If that app has no print action (Edge often has none), fall back to simply opening the PDF.
           if (process.platform === 'win32' && (await verbPrint(file, o.deviceName))) return { ok: true as const }
           const err = await shell.openPath(file)
+          // Phase 335 (Windows 7 edition only; IS_LEGACY is false in the modern build): a fresh Windows 7 PC often has no PDF app, so fall back to the browser (HTML) print instead of failing.
+          if (err !== '' && IS_LEGACY) return htmlPrint(html, o)
           if (err !== '') return { ok: false as const, cancelled: false, reason: `No PDF app could open the bill (${err}). Install a PDF viewer or choose another print method in Settings > Print.` }
           return { ok: true as const }
         } catch (e) {

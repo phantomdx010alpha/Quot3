@@ -9,6 +9,7 @@
  */
 import { z } from 'zod'
 import { cleanVersion, DEFAULT_GITHUB_FEED, type UpdateChannel } from './updater'
+import { installerNameFor, updateChannelFor } from './legacyUpdate'
 
 /** Public, unauthenticated: 60 requests per hour per IP, so the list is cached (`ROLLBACK_LIST_TTL_MS`). */
 export const RELEASES_API_URL = `https://api.github.com/repos/${DEFAULT_GITHUB_FEED.owner}/${DEFAULT_GITHUB_FEED.repo}/releases?per_page=100`
@@ -78,10 +79,10 @@ export const isPrereleaseVersion = (v: string): boolean => preOf(v) !== ''
 /** electron-builder names the update file after the version's pre-release tag: `latest.yml`, `beta.yml`, ... */
 export function releaseChannelOf(version: string): string {
   const id = /^([A-Za-z]+)/.exec(preOf(version))?.[1]
-  return id ? id.toLowerCase() : 'latest'
+  return updateChannelFor(id ? id.toLowerCase() : 'latest') // Phase 336: 'legacy' (file `legacy.yml`) in the Windows 7 edition
 }
 export const channelFileOf = (version: string): string => `${releaseChannelOf(version)}.yml`
-export const installerNameOf = (version: string): string => `Quot3-Setup-${version}.exe`
+export const installerNameOf = (version: string): string => installerNameFor(version) // Phase 336: `Quot3-Legacy-Setup-<v>.exe` in the Windows 7 edition
 
 /** One release the owner could go to. */
 export interface RollbackRelease {

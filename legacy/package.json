@@ -1,0 +1,52 @@
+{
+  "name": "quot3-legacy",
+  "version": "0.1.78",
+  "private": true,
+  "productName": "Quot3 (Windows 7)",
+  "author": "Quot3",
+  "description": "Quot3 for Windows 7 (legacy edition): builds the same src/ for Electron 22",
+  "main": "./out/main/index.js",
+  "repository": { "type": "git", "url": "https://github.com/phantomdx010alpha/Quot3.git" },
+  "engines": { "node": ">=22.12.0 <23", "npm": ">=10" },
+  "scripts": {
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.shims.json",
+    "test": "vitest run --root .. --config legacy/vitest.config.ts"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.5.14",
+    "@vitejs/plugin-react": "5.2.0",
+    "autoprefixer": "10.6.1",
+    "electron": "22.3.27",
+    "electron-builder": "26.15.3",
+    "electron-vite": "5.0.0",
+    "postcss": "8.5.29",
+    "tailwindcss": "3.4.19",
+    "typescript": "5.9.3",
+    "vite": "7.3.7"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "2.1.10",
+    "@supabase/supabase-js": "2.49.4",
+    "@tanstack/react-virtual": "3.14.13",
+    "better-sqlite3": "9.6.0",
+    "decimal.js": "10.6.0",
+    "drizzle-orm": "0.45.3",
+    "electron-updater": "6.8.9",
+    "exceljs": "4.4.0",
+    "fuse.js": "7.5.0",
+    "immer": "11.1.21",
+    "pdf-to-printer": "5.8.1",
+    "qrcode-generator": "2.0.4",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "undici": "5.28.5",
+    "ws": "8.18.3",
+    "zod": "4.6.5",
+    "zustand": "5.0.15"
+  }
+}

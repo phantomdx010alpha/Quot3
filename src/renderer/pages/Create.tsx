@@ -8,6 +8,7 @@ import { ExtraColsToolbar } from '../components/create/ExtraColsToolbar'
 import { BottomBar } from '../components/create/BottomBar'
 import { CalcDrawer } from '../components/create/CalcDrawer'
 import { AiHistoryPanel, AiPanelSwitch } from '../components/create/AiHistoryPanel'
+import { FEATURES } from '@shared/edition'
 import { PriceStrip, PriceStripSwitch } from '../components/create/PriceStrip'
 import { SaveFlow } from '../components/create/SaveFlow'
 import { RemoteChangeBanner } from '../components/create/RemoteChangeBanner'
@@ -65,7 +66,7 @@ export default function Create(): React.JSX.Element {
       <div className="q3-create__tools">
         <FormatToolbar />
         <ExtraColsToolbar />
-        <AiPanelSwitch />
+        {FEATURES.ai && <AiPanelSwitch />}
         <PriceStripSwitch />
       </div>
       <div className="q3-create__grid" ref={gridHost} data-hybrid={hybridOn ? 'on' : undefined}>
@@ -82,7 +83,7 @@ export default function Create(): React.JSX.Element {
         )}
       </div>
       <PriceStrip gridHost={gridHost} />
-      <AiHistoryPanel gridHost={gridHost} />
+      {FEATURES.ai && <AiHistoryPanel gridHost={gridHost} />}
       <CalcDrawer />
       <BottomBar actions>
         <GridStatus />

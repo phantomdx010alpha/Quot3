@@ -44,3 +44,8 @@ docs/reference/fintray/
 # Phase 315 (M27): Firebase / FCM secrets are never committed (CI writes google-services.json from a secret)
 android/app/google-services.json
 *service-account*.json
+
+# Milestone 28 (Phase 330): the Windows 7 edition has its own install / build output
+legacy/node_modules
+legacy/out
+legacy/release

@@ -1,4 +1,5 @@
-import { clipboard, ClipboardItem, ipcMain, shell } from 'electron'
+import { ipcMain, shell } from 'electron'
+import { clipboard, ClipboardItem } from '../clipboardCompat'
 import { z } from 'zod'
 import type { AppInfo } from '../../shared/ipc'
 import type { Logger } from '../logger'

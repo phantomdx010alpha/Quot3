@@ -1,3 +1,4 @@
+import { isActionAvailable } from './editionGate'
 import { allActions, allShortcuts, type ActionGroup, type ShortcutScope } from './shortcuts'
 
 /**
@@ -15,7 +16,7 @@ const SCOPE_ORDER: Record<ShortcutScope, number> = { global: 0, create: 1, grid:
 
 export function shortcutRows(): ShortcutRow[] {
   const shortcuts = allShortcuts()
-  return allActions().map((a) => ({
+  return allActions().filter((a) => isActionAvailable(a.id)).map((a) => ({ // Phase 332: no row for a feature the edition dropped
     action: a.id,
     label: a.label,
     group: a.group,

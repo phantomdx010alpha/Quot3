@@ -3,6 +3,7 @@
  * owner is told. No Electron, no Node, no DOM. The real `electron-updater` sits behind a port in `main/services/updateService.ts`.
  */
 import { z } from 'zod'
+import { allowPrereleaseFor, noUpdateMessage, updateChannelFor } from './legacyUpdate'
 
 /** Settings keys (defaults in `shared/settings.ts`). */
 export const UPDATE_SETTING_KEYS = ['updates.auto', 'updates.channel', 'updates.feedUrl', 'updates.pinnedVersion', 'updates.autoBeforePin'] as const
@@ -60,7 +61,7 @@ export function parseChannel(raw: unknown): UpdateChannel {
 
 /** electron-updater channel name (`latest.yml` for stable, `beta.yml` for beta). */
 export function updaterChannelName(c: UpdateChannel): string {
-  return c === 'beta' ? 'beta' : 'latest'
+  return updateChannelFor(c === 'beta' ? 'beta' : 'latest') // Phase 336: 'legacy' in the Windows 7 edition
 }
 
 /** The option set handed to the port before every check. */
@@ -72,7 +73,7 @@ export interface UpdaterOptions {
   allowDowngrade: false
 }
 export function buildUpdaterOptions(feed: FeedConfig, channel: UpdateChannel): UpdaterOptions {
-  return { feed, channel: updaterChannelName(channel), allowPrerelease: channel === 'beta', allowDowngrade: false }
+  return { feed, channel: updaterChannelName(channel), allowPrerelease: allowPrereleaseFor(channel === 'beta'), allowDowngrade: false }
 }
 
 export type UpdatePhase = 'unavailable' | 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error'
@@ -174,7 +175,7 @@ export function describeUpdate(s: UpdateState): UpdateCopy {
 export function friendlyUpdateError(raw: unknown): string {
   const t = (raw instanceof Error ? raw.message : typeof raw === 'string' ? raw : '').toLowerCase()
   if (/enotfound|econnrefused|econnreset|etimedout|enetunreach|net::err|network|offline|getaddrinfo/.test(t)) return 'No connection to the update server. Check the internet and try again.'
-  if (/404|not found|cannot find|no published versions|latest\.yml/.test(t)) return 'No update information was found at the update address.'
+  if (/404|not found|cannot find|no published versions|latest\.yml/.test(t)) return noUpdateMessage() || 'No update information was found at the update address.'
   if (/sha512|checksum|signature|certificate|verif/.test(t)) return 'The downloaded update did not pass its safety check and was not installed.'
   if (/403|401|rate limit|unauthori[sz]ed|forbidden/.test(t)) return 'The update server refused the request.'
   return 'The update check did not finish. Try again in a while.'

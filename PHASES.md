@@ -3155,3 +3155,125 @@ Read `docs/MILESTONE16_DESIGN.md` before any Phase 165–172 (owner's rules and 
 **Depends on:** 327 and the owner's filled `docs/M27_OWNER_CHECKLIST.md`. Skip if there is no report.
 **In scope:** only what the report lists; if long, do the first items that fit one free session and log the rest. Never loosen the rules of 10s-10v.
 **Version:** no bump by itself. **How to verify:** typecheck once; the named tests of the touched code; NO FULL SUITE.
+
+## MILESTONE 28 — Quot3 for Windows 7: a second "legacy" edition shipped beside the current exe (Phases 329–341)
+**Planned 2026-12-18** (docs only; nothing built in the project). Design: `docs/MILESTONE28_DESIGN.md` (binding); rules: `CLAUDE_MUST_READ.md` section 10w and the "ONE PHASE PER SESSION" block at its top. Read from the **0.1.78** code. A feasibility study was run in a scratch folder (results in design section 2); the project itself was not changed. Owner asks, in his words: the exe supports Windows 11 perfectly, make it work on Windows 7 too; both exes downloadable and updatable from GitHub, each updating itself; for the Windows 7 edition only bills, rates and sync matter, so drop AI, FinTray, effect themes, games and anything else in the way; **nothing may be risked on the current version, additions only**.
+**Exit criteria:** (1) a `legacy/` folder builds a Windows 7-capable installer (Electron 22.3.x, Node 16) from the same `src/` through aliases and stubs; (2) bills, history, customers, price list (rates), parties, backups, printing, Excel import / export and BOTH sync modes are kept; FinTray, AI, games and 3D / shader themes are stubbed out and hidden, never half-visible; (3) the legacy edition updates itself from the same GitHub Release through its own `legacy.yml` and never installs a modern build; the modern edition never sees the legacy files; (4) the modern edition is unchanged: root dependencies, `electron-builder.yml`, the modern feed and the modern behaviour (an isolation test enforces it); (5) a database or sync record from one edition opens in the other, and the legacy edition refuses a database it does not understand without writing (design D4); (6) typecheck clean + the named tests; the owner's Windows 7 checklist exists with every box EMPTY.
+**Standing rules for every Phase 329-341:** section 10w; **ONE PHASE = ONE FREE SESSION**; the safety rule of design section 1 (no root dependency change, no edit of `electron-builder.yml`, the edition switch, replace-not-edit); contract first (Phase 329 writes it into `API_CONTRACTS.md`); NO FULL TEST SUITE; no desktop build, no dev server (GitHub builds the installer); list what you ran and did NOT run; [A] / [CHECK] stated; "works on Windows 7" is NEVER written as verified: only the owner's checklist proves it.
+
+| # | Type | Title | Version |
+|---|---|---|---|
+| 329 | D | M28 contract freeze (docs only): the owner's answers (D3 identity / data folder, anything flipped), re-check Electron 22 / Windows 7 facts from current docs, freeze the `legacy/` layout, pins, stub list, channel and asset names, prerequisites | no bump |
+| 330 | E | `legacy/` scaffold: own `package.json` + lockfile (exact pins), Electron-vite / builder / tsconfig files, `src/shared/edition.ts` switch, aliases, a typecheck for the legacy projects | no bump |
+| 331 | E | Main-process stubs for FinTray / AI / games + the legacy entry (polyfills: `fetch`, `AbortSignal.timeout`, WebSocket) + preload check on Electron 22's sandbox | no bump |
+| 332 | E | Renderer gating (`FEATURES`: nav, settings, palette, dashboard tiles, theme fallback) + Chromium 108 build target and a static scan | no bump |
+| 333 | E | Database layer on `better-sqlite3` 9.x (API parity, `postinstall` / binary fetch for Electron 22) + the schema guard (D4) | no bump |
+| 334 | E | Sync on the old stack: `supabase-js` 2.49.x, `undici`, `ws`; both modes; interop tests | no bump |
+| 335 | E | Windows 7 shims: normal window frame (no title-bar overlay), print path (`printToPDF`, SumatraPDF fallback), `safeStorage`, notifications, tray-less paths | no bump |
+| 336 | E | Legacy updater: channel `legacy`, feed, rollback list filter, About "Windows 7 edition" line, plain update words | no bump |
+| 337 | E | Legacy installer config (NSIS per-user, own identity, `asarUnpack` of the engine, artifact names) and the Windows 7 prerequisites note | no bump |
+| 338 | E | CI: ONE additive `desktop-legacy` job, release step that never waits for it, owner push steps in `GITHUB_UPDATE_PUSH.md` | no bump |
+| 339 | E | Isolation + parity guard tests (modern untouched; bill totals, sync seal / open, migration set identical on both stacks) | no bump |
+| 340 | G | Milestone 28 QA gate, owner checklist, release | bump to 0.1.79 [A] |
+| 341 | E | Fix pack from the owner's Windows 7 report (only if needed) | no bump |
+
+## Phase 329 — M28 contract freeze [D]
+**Goal:** Freeze every decision the E phases need so none re-thinks the design; apply the owner's answers; re-read the facts the plan rests on from CURRENT docs.
+**Depends on:** `docs/MILESTONE28_DESIGN.md`. **DOCS ONLY: no code, no typecheck, no tests, no `npm install` in the project** (`npm view` / `npm pack` into a scratch folder to READ is allowed).
+**In scope:** (a) apply any answer the owner gave to the open items (D3 data folder / identity above all); (b) re-read Electron's breaking-changes list and confirm 22.x is the last line for Windows 7 / 8 / 8.1, its Node (16.x) and Chromium (108) versions; (c) confirm from the registry and the `better-sqlite3` releases the exact 9.x version with an `electron-v110-win32-x64` binary, the `@supabase/supabase-js` 2.x version that runs on Node 16 with `undici` + `ws`, the newest `electron-updater` 6.x that runs on Electron 22, the `electron-vite` / `electron-builder` versions that can build for Electron 22, `undici` 5.x and `ws` 8.x; write exact pins into `DEPENDENCY_VERSIONS.md` (names only, NOTHING installed); licence check; (d) find the exact Microsoft update names for Windows 7 (SHA-2 support, Universal C Runtime) and whether the engine DLL needs the VC++ runtime; (e) freeze in `API_CONTRACTS.md` "Milestone 28": the `legacy/` layout, the edition module and `FEATURES` shape, the alias / stub list (every module of FinTray, AI, games and theme scenes the build must replace, found with `grep`), identity and data-folder constants, channel / asset / installer names, the schema-guard rule, the CI job contract, the isolation tests; (f) list every file under `src/` Phases 330-336 may touch and why (rule 1.3 of the design); (g) re-check that nothing in M28 needs a new SQL file (it should not).
+**Out of scope:** any code, any install, any workflow edit.
+**Key files:** `docs/MILESTONE28_DESIGN.md`, `API_CONTRACTS.md` (append), `DEPENDENCY_VERSIONS.md` (append), `src/main/index.ts`, `src/main/window.ts`, `src/shared/appInfo.ts`, `src/main/paths.ts`, `src/main/services/{updaterPort,releaseFeed}.ts`, `src/shared/{updater,rollback}.ts` (read), `electron.vite.config.ts`, `electron-builder.yml`, `.github/workflows/release.yml` (read).
+**Version:** no bump. **How to verify:** read-through; every E phase's inputs exist in `API_CONTRACTS.md`; pins written; no source file changed.
+
+## Phase 330 — `legacy/` scaffold + edition switch [E]
+**Goal:** The legacy project exists, type-checks and changes nothing in the modern one.
+**Depends on:** 329.
+**In scope:** (a) `src/shared/edition.ts` (`IS_LEGACY = false`, `FEATURES` all true) with a unit test; (b) `legacy/package.json` + `legacy/package-lock.json` with the Phase 329 exact pins (installed ONLY inside `legacy/`, `--ignore-scripts`, lockfile in `legacy/`); (c) `legacy/electron.vite.config.ts` (main / preload / renderer, aliases: `@shared`, `@renderer`, `edition` -> `legacy/shims/edition.ts`; entries: the main index WITHOUT the embed worker and WITHOUT the FinTray card preload; targets `node16` / `chrome108`); (d) `legacy/tsconfig*.json` that type-check `src` through the same aliases; (e) `legacy/README.md` (how it differs, how CI builds it); (f) `.gitignore` adds `legacy/node_modules`, `legacy/out`, `legacy/release` only.
+**Out of scope:** stubs (331), gating (332), anything in `src/` other than the one new file.
+**Key files:** new `src/shared/edition.ts`, new `legacy/**`, `.gitignore`.
+**Version:** no bump. **How to verify:** typecheck once (root `npm run typecheck` unchanged and clean + the new legacy typecheck, which may list "missing stub" errors the next phase fixes: list them); the edition test. NOT verified: a build.
+
+## Phase 331 — Main-process stubs + legacy entry [E]
+**Goal:** The legacy main process starts without FinTray, AI or games, on Node 16.
+**Depends on:** 330.
+**In scope:** `legacy/shims/stubs/*` replacing, by alias, every module Phase 329 listed (same exported names, no-op / "off" behaviour, never throw); the FinTray / AI / games blocks in `index.ts` then run against the stubs (no edit of `index.ts` unless rule 1.3 forces a tiny guarded one: justify each); `legacy/shims/entry.ts` imported FIRST (polyfills: `fetch` + `Headers` / `Request` / `Response` from `undici`, `AbortSignal.timeout`, `structuredClone`, WebSocket for supabase-js); confirm the preload builds as a sandbox-safe CJS bundle for Electron 22 (it must not `require` anything Node-only).
+**Out of scope:** renderer hiding (332), database (333), window (335).
+**Key files:** `legacy/shims/**`, `src/main/index.ts` (read), `src/preload/index.ts` (read), `src/shared/ipc.ts` (read: channels for the dropped features must answer with a plain "not available in this edition", never hang).
+**Version:** no bump. **How to verify:** typecheck once (root + legacy); new tests of the stubs and polyfills under Node 22 and, if available, `node@16`; the existing `index`-adjacent tests that could conflict. NOT verified: Electron 22 running.
+
+## Phase 332 — Renderer gating + Chromium 108 [E]
+**Goal:** No dropped feature is visible, and the renderer runs on Chromium 108.
+**Depends on:** 330, 331.
+**In scope:** the renderer reads `FEATURES` (nav items, side rail, command palette, settings sections, dashboard tiles, shortcut registry entries) so FinTray / games / AI-assisted UI / effect-theme pickers do not render; the stores of dropped features never start; saved settings that point to a dropped feature or theme fall back silently to the default; the 3D / shader scene host is aliased to a no-op; `legacy` renderer build target `chrome108`; a static test scanning the built-from-source files for APIs newer than Chromium 108 (use the design section 2 list) and for the `three` import; every edit of an existing file follows rule 1.3 and keeps its test unchanged.
+**Out of scope:** new themes, layout changes.
+**Key files:** `src/renderer/components/layout/{navItems.ts,SideRail.tsx,CommandPalette.tsx,BackgroundLayer.tsx}`, `src/renderer/App.tsx`, `src/renderer/components/settings/*` (section lists only), `src/renderer/components/dashboard/{GamesTile,TodayTiles}.tsx`, `src/renderer/theme/*`, `src/shared/shortcuts*` (names by `grep`).
+**Version:** no bump. **How to verify:** typecheck once (root + legacy); tests of the touched files UNCHANGED and green; the new scan test. NOT verified: how it looks on Chromium 108.
+
+## Phase 333 — Database layer on `better-sqlite3` 9.x + schema guard [E]
+**Goal:** Bills and rates are stored by the older engine exactly as today, and the database is protected.
+**Depends on:** 329, 330.
+**In scope:** `grep` every `better-sqlite3` call in `src/main` and compare with the 9.x API (pragma, transaction, iterate, backup, function, prepare options); fix differences only inside `legacy/shims` wrappers (alias of the connection module) when possible; the binary fetch for Electron 22 (`prebuild-install --runtime=electron --target=22.3.x`) as a script in `legacy/scripts/`; the schema guard (design D4): on open, compare the applied migrations with the known list; unknown newer = refuse, plain message, no write; a repo test that runs migrations `0000`-latest and the bill / history / price-list repo tests against the 9.x engine (built for Node in CI or locally if a compiler is present: say which).
+**Out of scope:** sync (334), printing (335).
+**Key files:** `src/main/db/*` (read, edit only per rule 1.3), `src/main/db/migrations/*` (never edited), `legacy/scripts/*`, `legacy/shims/db*`.
+**Version:** no bump. **How to verify:** typecheck once; the named db tests run with the legacy engine and with the modern one (same results). NOT verified: the DLL loading in Electron 22 on Windows.
+
+## Phase 334 — Sync on the old stack [E]
+**Goal:** Both sync modes work from the legacy edition with the same wire format and keys.
+**Depends on:** 331.
+**In scope:** `@supabase/supabase-js` 2.49.x loaded lazily with `realtime.transport = ws`; `fetch` from `undici` for the postbox, master and shared transports; the doorbell (realtime ping) reconnect path under `ws`; the safe-storage secret store checked on Electron 22 (`safeStorage` exists since 15); interop tests: a bill sealed by the modern code opens in the legacy build and the reverse (the 2026-12-18 study proved crypto only), the license, master and shared flows with the existing fake transports; no SQL, no record-kind change.
+**Out of scope:** a real Supabase (the owner's checklist).
+**Key files:** `src/main/sync/*` (read; edit only per rule 1.3), `src/main/sync/sharedTransport.ts`, `legacy/shims/*`.
+**Version:** no bump. **How to verify:** typecheck once; the existing sync tests that could conflict (names listed) green UNCHANGED; the new interop test. NOT verified: a real Supabase from Windows 7.
+
+## Phase 335 — Windows 7 shims: window, print, OS [E]
+**Goal:** The window has working controls on Windows 7 and printing falls back safely.
+**Depends on:** 331.
+**In scope:** legacy window options (normal frame, menu bar hidden as today, no `titleBarOverlay`; the theme service's `setTitleBarOverlay` call becomes a no-op in legacy), `printToPDF` / print options checked against Electron 22's API, the SumatraPDF path (`pdf-to-printer`) with the existing HTML print fallback when the viewer cannot start, clipboard image copy, `shell` / `dialog` calls, `safeStorage`, notifications (none needed), tray-less paths; a Windows 7 check list for the owner.
+**Out of scope:** new UI.
+**Key files:** `src/main/window.ts` (rule 1.3 or alias), `src/main/print/*`, `src/main/services/themeService*`, `legacy/shims/window*`.
+**Version:** no bump. **How to verify:** typecheck once; the print-route / window tests UNCHANGED; new tests of the legacy window options. NOT verified: a real Windows 7 window, a real printer.
+
+## Phase 336 — Legacy updater channel + release feed [E]
+**Goal:** The legacy app updates only from legacy assets; the modern app never sees them.
+**Depends on:** 329, 331.
+**In scope:** legacy feed constants (channel `legacy`, installer prefix `Quot3-Legacy-Setup-`), the rollback / "Choose app version" list filtered by that prefix in the legacy edition and by "not legacy" in the modern edition (rule 1.3: modern result identical for releases without legacy files), `allowDowngrade` only in the rollback path as today, the About line "Windows 7 edition", plain words for "no update for Windows 7 in this release"; tests with fake release JSON containing both editions.
+**Out of scope:** CI (338).
+**Key files:** `src/main/services/{updaterPort,releaseFeed,updateService}.ts`, `src/shared/{updater,rollback}.ts`, About screen (by `grep`).
+**Version:** no bump. **How to verify:** typecheck once; the updater / rollback tests UNCHANGED and green; the new two-edition feed tests. NOT verified: a real GitHub release.
+
+## Phase 337 — Legacy installer config [E]
+**Goal:** `legacy/electron-builder.yml` describes a correct Windows 7-capable per-user installer.
+**Depends on:** 329, 333, 336.
+**In scope:** appId / product name / executable / shortcut names / data-folder constants from the frozen contract; NSIS per-user (copy the modern behaviour: no admin prompt, runs after finish, uninstall asks before deleting data via an `installer.nsh` copy in `legacy/`); `channel: legacy`; artifact name `Quot3-Legacy-Setup-${version}.exe`; `extraResources` WITHOUT games / AI models / FinTray assets; `asarUnpack` of the engine's `.node` for Electron 22 and the print viewer; `electronVersion` pinned; the Windows 7 prerequisites note (design D12) in the installer text and the owner checklist.
+**Out of scope:** CI, a local build.
+**Key files:** `legacy/electron-builder.yml`, `legacy/build/installer.nsh`, `electron-builder.yml` (READ ONLY, never edited), `build/installer.nsh` (read).
+**Version:** no bump. **How to verify:** typecheck once; a static test parsing `legacy/electron-builder.yml` (names, channel, no games / ai-models, engine unpacked); the modern file's hash unchanged. NOT verified: an installer built or run.
+
+## Phase 338 — CI: additive legacy job + owner steps [E]
+**Goal:** GitHub builds and publishes the legacy installer without any risk to the modern release.
+**Depends on:** 337.
+**In scope:** ONE new job `desktop-legacy` in `.github/workflows/release.yml` (Node 22, `npm ci --prefix legacy` / working-directory legacy, fetch the Electron 22 engine binary, `electron-vite build`, `electron-builder --win nsis --publish never` with the legacy config, upload `Quot3-Legacy-Setup-*.exe`, its blockmap and `legacy.yml` to the SAME release); the existing jobs and steps are NOT edited; the release is created by the existing flow and the legacy job attaches its files (`continue-on-error` so a legacy failure never blocks the modern release); `GITHUB_UPDATE_PUSH.md` section 15 gets the exact owner steps with the real version number filled in; a static test of the workflow (the old jobs are byte-identical, the new job does not appear in any `needs`).
+**Out of scope:** running the workflow (the owner's push does).
+**Key files:** `.github/workflows/release.yml`, `GITHUB_UPDATE_PUSH.md`, `scripts/*` (read).
+**Version:** no bump. **How to verify:** typecheck once; the workflow static test; the existing workflow tests UNCHANGED. NOT verified: a GitHub run.
+
+## Phase 339 — Isolation + parity guard tests [E]
+**Goal:** A test suite that fails loudly if the modern edition was touched or the two editions disagree.
+**Depends on:** 330-338.
+**In scope:** (a) the root `package.json` dependency blocks, `electron-builder.yml`, `electron.vite.config.ts` and the modern feed behaviour are compared with pinned fingerprints (the gate may update them); (b) parity fixtures: `computeBill` on a set of invented bills gives identical totals through both builds' module graphs (the logic is shared source; the test proves no alias changed it); (c) the sync seal / open cross test of the study, as a permanent test; (d) the migration list is identical and the schema guard refuses a fake newer migration; (e) the dropped-feature register (design section 8) matches the stubs and the `FEATURES` flags.
+**Out of scope:** new features.
+**Key files:** `src/__tests__/*` (new files), `legacy/__tests__/*`.
+**Version:** no bump. **How to verify:** typecheck once; the new tests only.
+
+## Phase 340 — Milestone 28 QA gate (release gate) [G]
+**Goal:** Close M28.
+**Depends on:** 329-339.
+**In scope:** typecheck once (root + legacy) + the named test files of 329-339; reconcile `PHASE_STATUS.md`, `PROJECT_STRUCTURE.md`, `API_CONTRACTS.md`, `GITHUB_UPDATE_PUSH.md`, `DEPENDENCY_VERSIONS.md`, `docs/MILESTONE28_DESIGN.md` (section 8 register); finish `docs/M28_OWNER_CHECKLIST.md` (every box EMPTY): install the prerequisites on a Windows 7 SP1 x64 PC, install the legacy exe, create a bill and print it, restore a backup from the modern edition, sign in to sync and exchange a bill with a modern PC, update from one legacy release to the next, confirm the modern exe still updates from `latest.yml`; the release version [A] 0.1.79 (`package.json` + both spots at the top of `package-lock.json`, per `GITHUB_UPDATE_PUSH.md`); no tag by Claude.
+**Out of scope:** new features.
+**Version:** bump [A]. **How to verify:** typecheck once + the named tests green or each failure listed with its cause. NO FULL SUITE; nothing real is written as "verified".
+
+## Phase 341 — Fix pack from the owner's Windows 7 report (only if needed) [E]
+**Goal:** Fix what the owner found testing M28.
+**Depends on:** 340 and the owner's filled `docs/M28_OWNER_CHECKLIST.md`. Skip if there is no report.
+**In scope:** only what the report lists; if long, do the first items that fit one free session and log the rest. Never loosen the safety rule of design section 1.
+**Version:** no bump by itself. **How to verify:** typecheck once; the named tests of the touched code; NO FULL SUITE.

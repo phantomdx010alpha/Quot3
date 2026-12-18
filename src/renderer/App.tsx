@@ -18,6 +18,8 @@ import { useEffect } from 'react'
 import { usePath } from './router/routerStore'
 import { loadGamesEnabled } from './stores/gamesActions'
 import { RouteToastClear } from './components/RouteToastClear'
+import { FEATURES } from '@shared/edition'
+import { isRouteAvailable } from '@shared/editionGate'
 
 function Page({ path }: { path: string }): React.JSX.Element {
   switch (path) {
@@ -55,9 +57,11 @@ function Page({ path }: { path: string }): React.JSX.Element {
 }
 
 export default function App(): React.JSX.Element {
-  const path = usePath()
+  const routed = usePath()
+  // Phase 332: a route of a dropped feature (a remembered page, a stale link) shows the Dashboard; nothing of that feature starts.
+  const path = isRouteAvailable(routed) ? routed : ROUTES.dashboard
   // Phase 202: read the Games on / off setting once so the side rail, palette and key follow it.
-  useEffect(() => { void loadGamesEnabled() }, [])
+  useEffect(() => { if (FEATURES.games) void loadGamesEnabled() }, [])
   return (
     <div className="q3-app">
       <TitleBar />

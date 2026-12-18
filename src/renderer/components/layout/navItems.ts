@@ -1,6 +1,7 @@
 import { House, PlusCircle, ClockCounterClockwise, UsersThree, ListMagnifyingGlass, GameController, GearSix, Tag, Bank, type Icon as PhosphorIcon } from '@phosphor-icons/react'
 import { ROUTES, type RoutePath } from '@shared/routes'
 import type { ActionId } from '@shared/shortcuts'
+import { isRouteAvailable } from '@shared/editionGate'
 
 export interface NavItem {
   path: RoutePath
@@ -27,5 +28,5 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 /** The rail entries to show: Games only while the setting is on. Pure. */
 export function visibleNavItems(items: readonly NavItem[], gamesEnabled: boolean): NavItem[] {
-  return items.filter((i) => i.path !== ROUTES.games || gamesEnabled)
+  return items.filter((i) => (i.path !== ROUTES.games || gamesEnabled) && isRouteAvailable(i.path)) // Phase 332: an edition without a feature never lists it
 }

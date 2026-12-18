@@ -570,6 +570,20 @@ Read `docs/MILESTONE27_DESIGN.md` before any Phase 314-328 (section numbers are 
 
 - **Phase 327 (DONE 2026-12-09) closed M27:** version 0.1.78 [A], `nativeSince` 169, no tag; nothing real verified; the owner's `docs/M27_OWNER_CHECKLIST.md` (all boxes EMPTY) is the only proof. Phase 328 runs only on the owner's report.
 
+## 10w. Milestone 28 supersessions (Phases 329-341): Quot3 for Windows 7 (a second, "legacy" edition)
+
+Read `docs/MILESTONE28_DESIGN.md` before any Phase 329-341 (section numbers are quoted in the phase entries). Everything in 10v and earlier still holds EXCEPT the supersessions below. **Nothing in M28 was built or run when it was planned; the feasibility study ran in a scratch folder only.**
+- **THE SAFETY RULE (owner's words: "without risking anything on the current version, additions only"):** the modern edition (Electron 44, Windows 10/11) must behave exactly as before. (1) Never change the root `package.json` / `package-lock.json` dependencies (the gate's version bump is the only edit); the legacy edition has its OWN `legacy/package.json` + lockfile. (2) Never edit `electron-builder.yml`, `electron.vite.config.ts`, `vite.pwa.config.ts`, `capacitor.config.ts` or anything under `android/`; the legacy edition has its own config inside `legacy/`. (3) An edit to an existing `src/` file is allowed ONLY if it is tiny, additive, behaves identically with the edition switch OFF, and the file's existing tests pass UNCHANGED; say so in the phase log for every such edit. (4) Prefer REPLACING a module by alias in the legacy build over editing it. (5) `release.yml` may gain ONE additive job (Phase 338); no existing job or step is edited and the modern release never waits for the legacy job. (6) If any of this cannot be kept, STOP and ask.
+- **The edition switch:** `src/shared/edition.ts` (`IS_LEGACY = false`, `FEATURES` all true). The legacy build aliases it to `true` / the reduced feature set. No `define` globals, no run-time OS sniffing for edition logic.
+- **Dropped in the legacy edition (stubbed, never deleted from the repo):** FinTray, local AI and sentence search, games and `q3game://`, 3D / shader theme backgrounds. A dropped feature is either fully hidden or fully answered with a plain "not available in this edition": never half-visible, never a crash. Add anything else a phase finds to the register in design section 8 and its log.
+- **Runtime facts:** the legacy app runs on Electron 22.x (Node 16, Chromium 108): no global `fetch`, no `AbortSignal.timeout`, no `structuredClone`, no `Object.groupBy`, no `toSorted`, no `protocol.handle`, no `net.fetch`; the legacy build TOOLS run on Node 22 (CI). Shim in `legacy/shims/*`, never in shared source.
+- **Windows 7 window:** normal frame; no `titleBarOverlay`.
+- **Lockstep (design D4):** the legacy edition ships in every tag; a phase that adds a migration or a sync record kind states its effect on the legacy edition; the legacy edition refuses (without writing) a database with a migration it does not know. Sync wire format, SQL and encryption never differ between editions.
+- **Identity [A]:** own `APP_ID`, product name, executable, install folder and data folder (D3); own update channel `legacy` (`legacy.yml`) and installer name `Quot3-Legacy-Setup-<version>.exe` (D5, D6). The modern updater must never select a legacy asset and the legacy updater never a modern one.
+- **No local build:** GitHub builds both installers (rule at the top). Never run the legacy installer or any "works on Windows 7" claim as verified: only `docs/M28_OWNER_CHECKLIST.md` proves it. Windows 7 is out of Microsoft support: say so once (About line, release notes), never call the edition secure.
+- **TESTING RULE (owner's standing rule, repeated): do NOT run the full test suite in any Phase 329-341 except the Phase 340 gate, and then only if the owner agrees.** `npm run typecheck` once (plus the legacy typecheck once from Phase 330 on) plus ONLY the files written or changed and those that could plausibly conflict. Name them in the phase log; list what was not run. Docs-only phases need no version bump and no tag.
+- Items marked [A] are unconfirmed assumptions and [CHECK] are unverified facts; say so in every phase log.
+
 ## 11. Before you finish — checklist
 
 - [ ] Only this phase's scope was touched
@@ -585,3 +599,5 @@ Read `docs/MILESTONE27_DESIGN.md` before any Phase 314-328 (section numbers are 
 - [ ] The whole project re-zipped per Section 8 and presented
 
 Then hand the zip back. That's the end of your session's job.
+
+- **Phase 340 (DONE 2026-12-18) closed M28:** version 0.1.79 [A], no tag; nothing real verified; the owner's `docs/M28_OWNER_CHECKLIST.md` (all boxes EMPTY) is the only proof. Phase 341 runs only on the owner's Windows 7 report.

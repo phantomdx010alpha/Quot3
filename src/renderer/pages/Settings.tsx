@@ -30,13 +30,17 @@ import { GearSix } from '@phosphor-icons/react'
 import { usePageMemory } from '../hooks/usePageMemory'
 import { settingsAdapter } from '../pageMemory/adapters'
 import { ROUTES } from '@shared/routes'
+import { isSectionAvailable } from '@shared/editionGate'
 
 /**
  * Phase 48 - Settings: a section list (Up/Down move and open, Tab goes into the form) and one form per section. Company, Branch,
  * Print and Behaviour save with Enter or their button; a refused value shows its reason under the form. Esc goes back (app-wide).
  */
 export default function Settings(): React.JSX.Element {
-  const { section, status, loadError, data, savedAt } = useSettingsStore()
+  const { section: savedSection, status, loadError, data, savedAt } = useSettingsStore()
+  // Phase 332: sections of dropped features are not listed; a remembered one falls back to the first section.
+  const sections = SETTINGS_SECTIONS.filter((s) => isSectionAvailable(s.id))
+  const section: SettingsSection = sections.some((s) => s.id === savedSection) ? savedSection : sections[0]!.id
   const navRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   usePageMemory(ROUTES.settings, rootRef, settingsAdapter())
@@ -46,8 +50,8 @@ export default function Settings(): React.JSX.Element {
   const onNavKey = (e: React.KeyboardEvent): void => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     e.preventDefault()
-    const i = SETTINGS_SECTIONS.findIndex((s) => s.id === section)
-    const next = SETTINGS_SECTIONS[Math.min(SETTINGS_SECTIONS.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))]!
+    const i = sections.findIndex((s) => s.id === section)
+    const next = sections[Math.min(sections.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))]!
     useSettingsStore.getState().setSection(next.id)
     queueMicrotask(() => navRef.current?.querySelector<HTMLButtonElement>(`[data-section="${next.id}"]`)?.focus())
   }
@@ -86,7 +90,7 @@ export default function Settings(): React.JSX.Element {
       ) : (
         <div className="q3-set__layout">
           <div className="q3-set__nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections" ref={navRef} onKeyDown={onNavKey}>
-            {SETTINGS_SECTIONS.map((s) => (
+            {sections.map((s) => (
               <button key={s.id} type="button" role="tab" data-section={s.id} aria-selected={s.id === section} tabIndex={s.id === section ? 0 : -1}
                 className={`q3-set__tab${s.id === section ? ' q3-set__tab--on' : ''}`} onClick={() => useSettingsStore.getState().setSection(s.id)}>
                 {s.label}{s.id === 'legacywatch' && waiting > 0 && <span className="q3-badge q3-badge--warn q3-lw__badge" aria-label={`${waiting} waiting for review`}>{waiting}</span>}
@@ -95,7 +99,7 @@ export default function Settings(): React.JSX.Element {
             <Button variant="ghost" icon={FileXls} shortcut="Ctrl+Shift+J" onClick={() => { void usePartyImportStore.getState().start() }}>Import parties</Button>
             <Button variant="ghost" icon={FolderOpen} shortcut="Ctrl+Shift+L" onClick={() => { void useLegacyImportStore.getState().open() }}>Import legacy bills</Button>
           </div>
-          <div className="q3-set__body" role="tabpanel" aria-label={SETTINGS_SECTIONS.find((s) => s.id === section)?.label}>
+          <div className="q3-set__body" role="tabpanel" aria-label={sections.find((s) => s.id === section)?.label}>
             {body(section)}
             {savedAt > 0 && <p className="q3-set__saved" role="status">Saved.</p>}
           </div>
