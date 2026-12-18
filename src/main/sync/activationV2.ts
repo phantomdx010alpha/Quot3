@@ -9,6 +9,7 @@ import {
   type ActivateInputV2, type Checked, type LinkState, type RegisteredBranch, type SharedLicenseStatus
 } from '../../shared/sync/license'
 import type { SecretStore } from './secretStore'
+import { redactSecrets } from '../../shared/master/redact'
 import { SharedTransportError, type SharedSession, type SharedStoreTransport } from './sharedTransport'
 
 /**
@@ -94,7 +95,11 @@ function need<T>(c: Checked<T>): T { if (!c.ok) throw new AppError('VALIDATION',
 export function sharedToAppError(e: unknown): AppError {
   if (e instanceof AppError) return e
   if (e instanceof SharedTransportError) return new AppError(sharedKindToErrorCode(e.kind), e.message, { kind: e.kind })
-  return new AppError('UNKNOWN', 'Something went wrong while contacting Supabase.')
+  // Version 0.1.85: an unclassified failure used to say nothing. The error's own name and message (never a key or password: they are redacted
+  // and cut to 140 characters) are appended, so the owner can read the real cause off the screen.
+  const raw = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
+  const safe = String(redactSecrets(raw)).replace(/\s+/g, ' ').trim().slice(0, 140)
+  return new AppError('UNKNOWN', safe === '' ? 'Something went wrong while contacting Supabase.' : `Something went wrong while contacting Supabase. (${safe})`)
 }
 const kindOf = (e: unknown): string => (e instanceof SharedTransportError ? e.kind : e instanceof AppError ? e.code : 'other')
 

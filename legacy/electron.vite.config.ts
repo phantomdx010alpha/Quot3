@@ -32,7 +32,10 @@ export default defineConfig({
     plugins: [entry, swap, externalizeDepsPlugin()],
     resolve: { alias },
     // Inputs: the main index ONLY (no AI embedWorker). Output: legacy/out/main.
-    build: { outDir: resolve(__dirname, 'out/main'), target: 'node16', rollupOptions: { input: { index: resolve(repo, 'src/main/index.ts') } } }
+    // Version 0.1.85: `dynamicImportInCjs: false` turns every `await import('<package>')` (electron-updater, @supabase/supabase-js, pdf-to-printer) into a
+    // `require`. Electron 22 cannot resolve a package from inside app.asar with a native import() ("Cannot find package ..."), so sync sign-in, the update
+    // check and PDF printing all failed on Windows 7 PCs. `require` is asar-aware. Legacy only: the modern edition keeps its own config.
+    build: { outDir: resolve(__dirname, 'out/main'), target: 'node16', rollupOptions: { input: { index: resolve(repo, 'src/main/index.ts') }, output: { dynamicImportInCjs: false } } }
   },
   preload: {
     plugins: [swap, externalizeDepsPlugin()],
