@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const ENGINE_VERSION = '9.6.0'
@@ -53,7 +53,9 @@ export async function fetchEngine(legacyRoot, { fetchImpl = fetch, extract = ext
 }
 
 function extractTarGz(file, into) {
-  execFileSync('tar', ['-xzf', file, '-C', into], { stdio: 'inherit' }) // bsdtar (Windows 10+ runner) and GNU tar both read .tar.gz
+  // GNU tar (Git for Windows, first on PATH on the runner) reads "C:\..." as host "C" and fails with "resolve failed".
+  // So run tar INSIDE the archive's folder and pass only the bare file name: works with GNU tar and bsdtar alike.
+  execFileSync('tar', ['-xzf', basename(file), '-C', into], { stdio: 'inherit', cwd: dirname(file) })
 }
 
 const direct = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href

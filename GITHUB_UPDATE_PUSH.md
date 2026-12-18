@@ -531,3 +531,5 @@ git push origin v0.1.79
 5. Then follow `docs/M28_OWNER_CHECKLIST.md` Parts B-G on the Windows 7 PC (never the legacy exe on your daily Windows 10/11 PC).
 
 **Phase 340 (gate, 2026-12-18):** the version is set to **0.1.79 [A]** in the root `package.json` and `package-lock.json` (Claude did not tag). The steps above are final for that number. A release carries SIX modern files (`Quot3-Setup-0.1.79.exe`, its `.blockmap`, `latest.yml`, `Quot3-0.1.79.apk`, `quot3-web-0.1.79.zip`, `quot3-web.json`) PLUS three legacy files (`Quot3-Legacy-Setup-0.1.79.exe`, its `.blockmap`, `legacy.yml`). Nothing was run on GitHub from the sandbox; if `desktop-legacy` is red, the modern release is still complete. If you would rather not release yet, push WITHOUT the tag: nothing changes for anyone.
+
+**Correction (Phase 340 follow-up, 2026-12-18):** `v0.1.79` was already released before the Windows 7 edition existed, so the release that carries it is **0.1.80 [A]**. Everywhere above, read 0.1.80 instead of 0.1.79 for the Windows 7 steps (`git tag v0.1.80`, `Quot3-Legacy-Setup-0.1.80.exe`, and so on).
