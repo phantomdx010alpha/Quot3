@@ -7,6 +7,7 @@ import type { PullStatus } from '../../shared/sync/pull'
 import type { PushStatus } from '../../shared/sync/push'
 import { CUTOVER_KEYS } from '../../shared/sync/cutover'
 import type { Outbox } from './outbox'
+import { IS_LEGACY } from '../../shared/edition'
 
 /** The slices of the workers, license service and applier the manager needs (real objects satisfy them; tests pass fakes). */
 export interface ManagedWorker<S> { start(): void; stop(): void; notifyOnline(): void; runOnce(): Promise<unknown>; status(): S }
@@ -151,8 +152,25 @@ export function createSyncManager(deps: SyncManagerDeps, opts: SyncManagerOption
       let stopped = false
       // What the UI shows (not the run clocks, which change every 15 s without meaning anything).
       const sig = (o: SyncOverview): string => JSON.stringify([o.mode, o.enabled, o.pending, o.failed, o.conflicts, o.held, o.skipped, o.asideLine, o.lastPushAt, o.lastPullAt, o.errors, o.delivery, o.chip])
+      let nudgedAt = 0
+      // Version 0.1.86, Windows 7 edition ONLY (IS_LEGACY is false in the modern build, so this never runs there): the workers' own start / kick did not
+      // fire on some Windows 7 PCs, so a bill stayed "Waiting" until Sync Now was pressed. Every tick, when sync is on and changes are queued, do what
+      // Sync Now does (start the workers, reset the back-off, run a push and a pull), at most once per 15 s. Failures are swallowed: the next tick tries again.
+      const nudge = (): void => {
+        if (!IS_LEGACY || !writable || blocked() || !activated() || !enabled()) return
+        if (deps.outbox.repo.counts().pending === 0) return
+        const t = Date.now()
+        if (t - nudgedAt < 15_000) return
+        nudgedAt = t
+        try {
+          deps.push.start(); deps.pull.start()
+          deps.push.notifyOnline(); deps.pull.notifyOnline()
+          void Promise.all([deps.push.runOnce(), deps.pull.runOnce()]).catch(() => undefined)
+        } catch (e) { deps.log.warn('Sync nudge failed', { error: e instanceof Error ? e.message : String(e) }) }
+      }
       const tick = (): void => {
         if (stopped) return
+        nudge()
         try {
           const o = overview(), s = sig(o)
           if (s !== last) { last = s; deps.emit('sync:status', o) }

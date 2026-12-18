@@ -43,6 +43,7 @@ import { toggleEffects } from '../theme/effects'
 import { useDiagnosticsStore } from '../stores/diagnosticsStore'
 import { useUpdateStore } from '../stores/updateStore'
 import { toggleSync, useSyncStatusStore } from '../stores/syncStatusStore'
+import { IS_LEGACY } from '@shared/edition'
 import { billSteppingActive, currentPagingMode, stepOpenedBill, stepParty } from '../stores/pagingActions'
 import { formatActionId, type ActionId } from '@shared/shortcuts'
 import { FINTRAY_ACTION_IDS, runFintray } from '../stores/fintrayActions'
@@ -174,7 +175,7 @@ export function useAppActions(): ActionHandlers {
       // Phase 41: palette-only. From another page go to History first, then run once its panels have mounted.
       'history.focusDates': () => viaHistory((s) => s.focusDates, navigate),
       'history.focusBills': () => viaHistory((s) => s.focusBills, navigate),
-      'history.refresh': () => { if (currentPath(useRouter.getState().nav) !== ROUTES.history) navigate(ROUTES.history); else void useHistoryStore.getState().refresh() },
+      'history.refresh': () => { if (currentPath(useRouter.getState().nav) !== ROUTES.history) navigate(ROUTES.history); else { void useHistoryStore.getState().refresh(); if (IS_LEGACY) void useSyncStatusStore.getState().syncNow().then(() => useHistoryStore.getState().refresh()) } },
       // Phase 42: History actions. Off the History page they only take you there (they need its list).
       'history.search': () => viaHistory((s) => s.focusSearch, navigate),
       'history.dateRange': () => viaHistory((s) => s.focusDateRange, navigate),

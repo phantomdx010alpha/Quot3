@@ -25,6 +25,7 @@ import { TRASH_RETENTION_DAYS } from '@shared/constants'
 import { usePageMemory } from '../hooks/usePageMemory'
 import { historyAdapter } from '../pageMemory/adapters'
 import { ROUTES } from '@shared/routes'
+import { IS_LEGACY } from '@shared/edition'
 
 /**
  * Phase 41 — History layout: Dates (left) + bills of the selected date (right), newest first, keyboard first.
@@ -119,7 +120,7 @@ export default function History(): React.JSX.Element {
 
   return (
     <div className="q3-hist" ref={rootRef}>
-      <HistoryHeader branches={s.branches} branch={s.branch} onBranch={(b) => { void s.setBranch(b) }} total={total} loading={s.status === 'loading'} onRefresh={() => { void s.refresh() }} />
+      <HistoryHeader branches={s.branches} branch={s.branch} onBranch={(b) => { void s.setBranch(b) }} total={total} loading={s.status === 'loading'} onRefresh={() => { void s.refresh(); if (IS_LEGACY) void useSyncStatusStore.getState().syncNow().then(() => useHistoryStore.getState().refresh()) /* 0.1.87, Windows 7 only: Refresh also does Sync Now, then reloads the list */ }} />
       {limited && !t.open && <p className="q3-hist__note">{`Showing bills from ${s.cutoff} onward. Search or set a From / To date to see older bills (Settings > Behaviour changes this).`}</p>}
       {!t.open && <SourceFilter />}
       {!empty && !t.open && (
