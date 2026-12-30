@@ -429,7 +429,7 @@ if (!app.requestSingleInstanceLock()) {
       onRun: (r) => rightsAuto?.(r.refused > 0) // Phase 255: re-read the Price List rights each cycle / after a refusal
     })
     const pullV2 = createPullWorkerV2(
-      { records: syncRecords, sync: syncState, aside: sharedAside, applier: sharedApplier, connect: connectShared, setBranches: (l) => { knownBranches = l }, log, progress: (p) => { send('sync:progress', p) }, after: async (ctx) => { await fintraySync?.pull(ctx) } },
+      { records: syncRecords, sync: syncState, aside: sharedAside, retryAside: () => sharedAside.retryAside(), applier: sharedApplier, connect: connectShared, setBranches: (l) => { knownBranches = l }, log, progress: (p) => { send('sync:progress', p) }, after: async (ctx) => { await fintraySync?.pull(ctx) } },
       { pollMs: SHARED_POLL_MS }
     )
     const compareV2 = singleFlightCompare(createCompareService({
@@ -473,7 +473,7 @@ if (!app.requestSingleInstanceLock()) {
     // Phase 59: the manager owns start / stop of both workers (the owner's on / off switch), the status the UI shows and Retry.
     const syncManager = createSyncManager(
       {
-        license, sync: syncState, push: pushSwitch, pull: pullSwitch, outbox, remote: remoteFacade, asideCounts: () => sharedAside.countsByKind(),
+        license, sync: syncState, push: pushSwitch, pull: pullSwitch, outbox, remote: remoteFacade, asideCounts: () => sharedAside.countsByKind(), asideFailedBills: () => sharedAside.failedBills(),
         shared: {
           isActivated: sharedOn,
           compareNeeded: () => compareV2.needed(),

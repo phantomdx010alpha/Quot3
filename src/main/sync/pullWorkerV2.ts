@@ -29,6 +29,8 @@ export interface PullWorkerV2Deps {
   records: SyncRecordRepo
   sync: Pick<SyncStateRepo, 'get' | 'set' | 'remove' | 'keys'>
   aside: Pick<AsideService, 'ingest'>
+  /** 0.1.88: tries the set-aside records once per app start, after the branch list is loaded (a bill from a new branch needs it). */
+  retryAside?: () => unknown
   applier: RecordApplierV2
   connect: () => Promise<{ transport: SharedStoreTransport; creds: Pick<SharedCredentials, 'license' | 'branchId'> }>
   /** Called when the applier needs the branch list (a bill from a branch not seen yet). Defaults to the transport's `listBranches`. */
@@ -122,6 +124,7 @@ export function createPullWorkerV2(deps: PullWorkerV2Deps, opts: PullWorkerV2Opt
   let block: SharedBlock = 'stopped'
   let lastRunAt: string | null = null, lastSuccessAt: string | null = null, lastError: string | null = null
   let appliedTotal = 0
+  let asideRetried = false
 
   function schedule(): void {
     if (!started) return
@@ -218,6 +221,11 @@ export function createPullWorkerV2(deps: PullWorkerV2Deps, opts: PullWorkerV2Opt
           log.warn('Sync could not apply a received record; it will be retried', { kind: raw.kind, recId: raw.recId, attempts, error: errText(e) })
           return 'failed'
         }
+      }
+
+      if (!asideRetried && deps.retryAside) {
+        if (records.asideCount() > 0) { await loadBranches(); deps.retryAside() }
+        asideRetried = true
       }
 
       // 1. records that failed (or were held) in earlier runs

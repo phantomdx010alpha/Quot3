@@ -3817,3 +3817,6 @@ Version 0.1.86. Edited `src/main/sync/syncManager.ts` (additive, `IS_LEGACY`-gat
 
 ## Phase 343 (owner request, 2026-12-18): History Refresh also runs Sync Now (Windows 7 only)
 Version 0.1.87. `src/renderer/pages/History.tsx` (Refresh button) and `src/renderer/hooks/useAppActions.ts` (`history.refresh` palette command): additive, gated by `IS_LEGACY` (false in the modern build, so behaviour there is unchanged). Refresh reloads the list at once, runs `syncNow()`, then reloads again. New test `legacy/__tests__/historyRefreshSync343.test.ts`. Tests and typecheck NOT run (no node_modules in session).
+
+## Phase 344 (owner report, 2026-12-30): "Update the app to see 3 bills" after seat 6 was set up again
+Version 0.1.88. Cause (log: `UNIQUE constraint failed: branches.po_prefix`; reproduced in a test): a seat takeover gives a new branch id with the old PO prefix; the desktop kept the old branch row. Fix: `recordApplierV2.ensureBranch` marks the old row's prefix `PREFIX~<id>` (bills / PO numbers unchanged); `pullWorkerV2` retries the set-aside records once per start after loading the branch list; the status line says "could not be added" (not "update the app") for a readable bill. New test `src/main/sync/__tests__/branchPrefixReuse344.test.ts`. NOT run: a real PC, real Supabase, Windows 7.

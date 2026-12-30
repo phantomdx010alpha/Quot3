@@ -21,6 +21,7 @@ export interface SyncManagerDeps {
   remote: { conflicts(): ConflictInfo[] }
   /** Phase 136: set-aside records per kind (`asideService.countsByKind`); absent = none. Cheap (one grouped count). */
   asideCounts?: () => Record<string, number>
+  asideFailedBills?: () => number
   /**
    * Phase 140b: the shared notebook (v2). When it is activated it replaces v1 for everything below: the workers handed in above are switches that
    * run the v2 workers, and the overview is derived from them. Absent = v1 only (the pre-140b behaviour, which the older tests still cover).
@@ -95,6 +96,7 @@ export function createSyncManager(deps: SyncManagerDeps, opts: SyncManagerOption
       counts: deps.outbox.repo.counts(), oldestPendingAt: deps.outbox.repo.oldestPendingAt(),
       conflicts: on ? deps.remote.conflicts().length : 0,
       aside: on ? asideCountsFrom(deps.asideCounts?.() ?? {}) : undefined,
+      asideFailedBills: on ? deps.asideFailedBills?.() ?? 0 : 0,
       ...(shared ? deps.shared!.extra() : {})
     })
     // Signed in, but the first compare has not run: nothing is shared yet (the workers wait for it). Say so instead of "up to date".

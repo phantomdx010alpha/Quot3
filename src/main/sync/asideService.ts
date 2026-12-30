@@ -38,6 +38,8 @@ export interface AsideService {
   retryAside(): RetryResult
   count(): number
   countsByKind(): Record<string, number>
+  /** 0.1.88: set-aside bills this app CAN read: they failed to apply, so an update is not what they wait for. */
+  failedBills(): number
   list(limit?: number): { kind: string; recId: string; version: number; minReaderVer: number; seenAt: string }[]
   isAside(kind: string, recId: string): boolean
   /** Throws `RECORD_ASIDE` when this record is set aside (local edit / delete blocked). */
@@ -83,6 +85,11 @@ export function createAsideService(deps: AsideDeps): AsideService {
 
     count: () => repo.asideCount(),
     countsByKind: () => repo.asideCountsByKind(),
+    failedBills: () => repo.listAside(100_000).filter((row) => {
+      if (row.kind !== 'bill') return false
+      const raw = rawFromAside(row)
+      return raw !== null && decodeRecord(raw, ver()).outcome === 'apply'
+    }).length,
     list: (limit) => repo.listAside(limit).map((r) => ({ kind: r.kind, recId: r.recId, version: r.version, minReaderVer: r.minReaderVer, seenAt: r.seenAt })),
     isAside: (k, id) => repo.isAside(k, id),
     assertEditable(kind, recId) {

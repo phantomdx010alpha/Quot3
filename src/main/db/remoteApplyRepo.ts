@@ -19,6 +19,9 @@ export interface RemoteApplyRepo {
   /** Phase 135: every bill (live and trashed) for the first-sync compare. */
   heads(): LocalHead[]
   branchExists(id: string): boolean
+  /** 0.1.88: the branch row holding this PO prefix (the column is unique), if any. */
+  prefixHolder(prefix: string): { id: string; isLocal: number } | undefined
+  setBranchPrefix(id: string, prefix: string): void
   insertBranch(b: { id: string; name: string; poPrefix: string; createdAt: string }): void
   partyExists(id: string): boolean
   /** Phase 88: id of ANOTHER bill (not `exceptId`) already holding this import fingerprint (trashed bills included), else undefined. */
@@ -84,6 +87,8 @@ export function createRemoteApplyRepo(sqlite: Database.Database): RemoteApplyRep
   )
   const branchStmt = sqlite.prepare('SELECT 1 AS x FROM branches WHERE id = ?')
   const insBranch = sqlite.prepare('INSERT INTO branches (id, name, po_prefix, is_local, created_at) VALUES (@id, @name, @poPrefix, 0, @createdAt)')
+  const holderStmt = sqlite.prepare('SELECT id, is_local AS isLocal FROM branches WHERE po_prefix = ?')
+  const prefixStmt = sqlite.prepare('UPDATE branches SET po_prefix = ? WHERE id = ?')
   const partyStmt = sqlite.prepare('SELECT 1 AS x FROM parties WHERE id = ?')
   const fpStmt = sqlite.prepare('SELECT id FROM bills WHERE import_fingerprint = ? AND id <> ? LIMIT 1')
   const byNormStmt = sqlite.prepare('SELECT id FROM parties WHERE name_norm = ? AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1')
@@ -170,6 +175,8 @@ export function createRemoteApplyRepo(sqlite: Database.Database): RemoteApplyRep
     heads: () => headsStmt.all() as LocalHead[],
     branchExists: (id) => branchStmt.get(id) !== undefined,
     insertBranch: (b) => void insBranch.run(b),
+    prefixHolder: (p) => holderStmt.get(p) as { id: string; isLocal: number } | undefined,
+    setBranchPrefix: (id, p) => void prefixStmt.run(p, id),
     partyExists: (id) => partyStmt.get(id) !== undefined,
     fingerprintOwner: (fp, exceptId) => (fpStmt.get(fp, exceptId) as { id: string } | undefined)?.id,
     findPartyByNorm: (norm) => (byNormStmt.get(norm) as { id: string } | undefined)?.id,

@@ -102,7 +102,7 @@ export async function createSim(o: SimOptions = {}) {
     let readerVer = 1
     const aside = createAsideService({ repo: records, now, readerVer: () => readerVer, apply: createAsideApply({ applier: baseApplier, records, offsetMs: () => null, now }) })
     const push = createPushWorkerV2({ outbox: outboxRepo, bills: billRepo, revisions: repo, itemRules: rules, parties: partySrc, priceList: priceRepo, records, sync, connect, appVer: '1.0.0', newId: () => randomUUID(), log: silent }, { now })
-    const pullDeps: PullWorkerV2Deps = { records, sync, aside, applier: { apply: (r, c) => applier.current.apply(r, c) }, connect, setBranches: (l) => { known = l }, log: silent }
+    const pullDeps: PullWorkerV2Deps = { records, sync, aside, retryAside: () => aside.retryAside(), applier: { apply: (r, c) => applier.current.apply(r, c) }, connect, setBranches: (l) => { known = l }, log: silent }
     const pull = createPullWorkerV2(pullDeps, { now, ...(o.pullOpts ?? {}) })
     const compare = createCompareService({
       records, sync, connect, log: silent, now,

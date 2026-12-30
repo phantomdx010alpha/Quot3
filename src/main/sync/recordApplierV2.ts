@@ -73,7 +73,14 @@ export function createRecordApplierV2(deps: RecordApplierV2Deps, opts: { now?: (
     if (repo.branchExists(id)) return
     const known = deps.branches().find((b) => b.branchId === id)
     if (!known) throw new UnknownBranchError(id)
-    repo.insertBranch({ id, name: known.name, poPrefix: known.poPrefix, createdAt: now().toISOString() })
+    // 0.1.88: a seat set up again comes back under a new branch id with the same PO prefix (the server dropped the old branch,
+    // this computer still has it). The old row gives the prefix up; its bills and their PO numbers do not change. This computer's
+    // own prefix is never touched: the newcomer gets the marked one then.
+    let poPrefix = known.poPrefix
+    const holder = repo.prefixHolder(poPrefix)
+    if (holder?.isLocal) poPrefix = `${poPrefix}~${id}`
+    else if (holder) repo.setBranchPrefix(holder.id, `${poPrefix}~${holder.id}`)
+    repo.insertBranch({ id, name: known.name, poPrefix, createdAt: now().toISOString() })
   }
 
   /** The party a bill's snapshot names, by exact normalised name; created (source 'sync') when none exists. Same rule as v1 (Phase 87). */

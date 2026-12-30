@@ -100,8 +100,14 @@ export function asideCountsFrom(byKind: Readonly<Record<string, number>>): Aside
 }
 
 /** The one sentence about set-aside records ('' when none). Bills first; other kinds only when there are no bills to name. */
-export function asideLine(a: AsideCounts): string {
+export function asideLine(a: AsideCounts, failedBills = 0): string {
   if (a.total <= 0) return ''
+  const failed = Math.min(failedBills, a.bills)
+  if (failed > 0) {
+    const line = `${failed} ${failed === 1 ? 'bill' : 'bills'} could not be added on this computer. ${failed === 1 ? 'It is' : 'They are'} kept safe.`
+    const newer = a.bills - failed
+    return newer > 0 ? `${line} Update the app to see ${newer} more.` : line
+  }
   if (a.bills > 0) return `Update the app to see ${a.bills} ${a.bills === 1 ? 'bill' : 'bills'}.`
   return `Update the app to see ${a.total} ${a.total === 1 ? 'change' : 'changes'} from other branches.`
 }
@@ -118,6 +124,7 @@ export interface OverviewInput {
   conflicts: number
   /** Phase 136 (optional: absent = none). */
   aside?: AsideCounts
+  asideFailedBills?: number
   /** Phase 138: the doorbell is connected (absent = not live: the minute poll is doing the work). */
   live?: boolean
   /** Phase 139 (optional: absent = false / 0). `offsetMs` = server time minus this computer's time. */
@@ -169,7 +176,7 @@ export function deriveOverview(i: OverviewInput): SyncOverview {
     if (blocks.includes('license')) { add('Supabase refused the license or this branch. Check the license in Sync and license above.') }
     if (pull.block === 'decrypt') { add('A change from another branch could not be read (wrong passphrase on one branch, or damaged data).') }
     if (i.counts.failed > 0) add(`${i.counts.failed} ${i.counts.failed === 1 ? 'change was' : 'changes were'} given up on after repeated errors. Use Retry.`)
-    const asideNote = asideLine(i.aside ?? NO_ASIDE)
+    const asideNote = asideLine(i.aside ?? NO_ASIDE, i.asideFailedBills)
     if (asideNote !== '') add(asideNote)
     if (skipped > 0) add(`${skipped} ${skipped === 1 ? 'change' : 'changes'} from other branches could not be read and ${skipped === 1 ? 'was' : 'were'} skipped.`)
     if (i.conflicts > 0) add(`${i.conflicts} ${i.conflicts === 1 ? 'bill was' : 'bills were'} changed on two branches at once. Review the list below.`)
@@ -205,7 +212,7 @@ export function deriveOverview(i: OverviewInput): SyncOverview {
     pending: i.counts.pending, failed: i.counts.failed, conflicts: i.conflicts, held, skipped, unacked,
     oldestPendingAt: i.oldestPendingAt, lastPushAt: push.lastSuccessAt, lastPullAt: pull.lastSuccessAt,
     errors,
-    aside: i.aside ?? NO_ASIDE, asideLine: asideLine(i.aside ?? NO_ASIDE),
+    aside: i.aside ?? NO_ASIDE, asideLine: asideLine(i.aside ?? NO_ASIDE, i.asideFailedBills),
     delivery: i.live === true ? 'live' : 'polling', deliveryText: deliveryText(i.live === true ? 'live' : 'polling'),
     serverPaused: i.activated && i.enabled && (i.serverPaused === true || [push.block, pull.block].includes('paused')),
     signedOut: i.activated && i.enabled && (i.signedOut === true || [push.block, pull.block].includes('auth')),
